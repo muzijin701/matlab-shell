@@ -1,4 +1,4 @@
-"""Build standalone Python 3.12 release archives for matlab-shell (`msh` + `matlab-shell`)."""
+"""Build standalone Python 3.11 release archives for matlab-shell (`msh` + `matlab-shell`)."""
 
 from __future__ import annotations
 
@@ -31,16 +31,19 @@ def _platform_tag() -> str:
     return f"{sys_name}-{arch}"
 
 
-def _write_sha256sums(dist_dir: Path, archive_path: Path) -> Path:
+def _write_sha256sums(dist_dir: Path, archive_path: Path, version: str) -> Path:
     digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
     sums_path = dist_dir / "SHA256SUMS.txt"
+    prefix = f"matlab-shell-{version}-"
     existing = []
     if sums_path.is_file():
-        existing = [
-            line
-            for line in sums_path.read_text(encoding="utf-8").splitlines()
-            if line.strip() and not line.endswith(f"  {archive_path.name}")
-        ]
+        for line in sums_path.read_text(encoding="utf-8").splitlines():
+            parts = line.strip().split("  ", 1)
+            if len(parts) != 2:
+                continue
+            name = parts[1]
+            if name != archive_path.name and name.startswith(prefix) and (dist_dir / name).is_file():
+                existing.append(line.strip())
     existing.append(f"{digest}  {archive_path.name}")
     sums_path.write_text("\n".join(sorted(existing)) + "\n", encoding="utf-8")
     return sums_path
@@ -72,12 +75,14 @@ def build() -> Path:
     entry_posix = entry_script.as_posix()
     spec_path.write_text(
         f"""# -*- mode: python ; coding: utf-8 -*-
+from PyInstaller.utils.hooks import collect_submodules
+
 a = Analysis(
     [{entry_posix!r}],
     pathex=[{src_path!r}],
     binaries=[],
     datas=[],
-    hiddenimports=['pygments.lexers.matlab'],
+    hiddenimports=['matlab_shell.tui', *collect_submodules('pygments.lexers')],
     hookspath=[],
     hooksconfig={{}},
     runtime_hooks=[],
@@ -165,7 +170,7 @@ coll = COLLECT(
         shutil.rmtree(unzipped_dist)
     shutil.copytree(bundle_dir, unzipped_dist)
 
-    sums_path = _write_sha256sums(dist_dir, archive_path)
+    sums_path = _write_sha256sums(dist_dir, archive_path, version)
     print(f"Built archive: {archive_path}")
     print(f"Unpacked dir:  {unzipped_dist}")
     print(f"Checksums:     {sums_path}")

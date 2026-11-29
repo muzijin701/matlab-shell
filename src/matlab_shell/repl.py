@@ -1,4 +1,4 @@
-"""Interactive MATLAB REPL built on prompt_toolkit and SessionBackend."""
+"""Interactive MATLAB REPL loop driven by SessionBackend and TerminalPanels."""
 
 from __future__ import annotations
 
@@ -6,18 +6,12 @@ import io
 import time
 from collections.abc import Callable
 from pathlib import Path
-from typing import Any, Protocol, TextIO
+from typing import TYPE_CHECKING, Any, Protocol, TextIO
 
-from prompt_toolkit import PromptSession
-from prompt_toolkit.completion import Completer
-from prompt_toolkit.enums import EditingMode
-from prompt_toolkit.history import FileHistory
 from prompt_toolkit.key_binding import KeyBindings
-from prompt_toolkit.lexers import PygmentsLexer
-from pygments.lexers.matlab import MatlabLexer
 
 from matlab_shell.backend import ExecutionHandle, MatlabSession, SessionBackend
-from matlab_shell.completer import MatlabCompleter
+from matlab_shell.completer import META_COMMAND_NAMES, MatlabCompleter
 from matlab_shell.config import EditingMode as ConfigEditingMode
 from matlab_shell.discovery import MatlabInstallation
 from matlab_shell.errors import (
@@ -37,6 +31,10 @@ from matlab_shell.meta import (
 )
 from matlab_shell.multiline import is_complete_statement
 from matlab_shell.runner import matlab_run_script_statement
+
+if TYPE_CHECKING:
+    from matlab_shell.session_state import SessionState
+    from matlab_shell.tui import TerminalPanels
 
 
 class PromptDriver(Protocol):
@@ -67,42 +65,6 @@ def build_repl_key_bindings() -> KeyBindings:
     return kb
 
 
-class PromptToolkitDriver:
-    """prompt_toolkit-backed interactive prompt with history, highlighting, multiline, and completion."""
-
-    def __init__(
-        self,
-        *,
-        history_path: Path,
-        editing_mode: ConfigEditingMode = "emacs",
-        completer: Completer | None = None,
-        pt_input: Any = None,
-        pt_output: Any = None,
-    ) -> None:
-        self.history_path = history_path
-        history_path.parent.mkdir(parents=True, exist_ok=True)
-        pt_mode = EditingMode.VI if editing_mode == "vi" else EditingMode.EMACS
-        kwargs: dict[str, Any] = {
-            "history": FileHistory(str(history_path)),
-            "lexer": PygmentsLexer(MatlabLexer),
-            "enable_history_search": True,
-            "multiline": True,
-            "prompt_continuation": "... ",
-            "editing_mode": pt_mode,
-            "completer": completer,
-            "complete_while_typing": False,
-            "key_bindings": build_repl_key_bindings(),
-        }
-        if pt_input is not None:
-            kwargs["input"] = pt_input
-        if pt_output is not None:
-            kwargs["output"] = pt_output
-        self.session: PromptSession[str] = PromptSession(**kwargs)
-
-    def prompt(self, message: str) -> str:
-        return self.session.prompt(message)
-
-
 def is_exit_command(line: str) -> bool:
     """Return True for `exit` / `quit` (with optional trailing semicolon)."""
     return line.strip().rstrip(";").strip().lower() in {"exit", "quit"}
@@ -113,42 +75,49 @@ def is_clear_command(line: str) -> bool:
     return line.strip().rstrip(";").strip().lower() == "clc"
 
 
-def execute_statement(
-    session: MatlabSession,
-    code: str,
+def _run_execution_handle(
+    start_handle: Callable[[], ExecutionHandle],
     *,
-    stdout: TextIO,
     stderr: TextIO,
-    poll_interval: float = 0.02,
+    err_buf: io.StringIO,
+    poll_interval: float,
+    cancel_requested: Callable[[], bool] | None,
 ) -> bool:
-    """Execute one MATLAB statement asynchronously, supporting Ctrl+C cancellation."""
-    if contains_keyboard_call(code):
-        stderr.write(f"{UNSUPPORTED_KEYBOARD_MESSAGE}\n")
-        stderr.flush()
-        return False
-
-    err_buf = io.StringIO()
     handle: ExecutionHandle | None = None
     try:
-        handle = session.eval_async(code, stdout=stdout, stderr=err_buf)
+        handle = start_handle()
         while not handle.done():
+            if cancel_requested is not None and cancel_requested():
+                raise KeyboardInterrupt
             time.sleep(poll_interval)
         handle.result()
     except KeyboardInterrupt:
         if handle is None:
             stderr.write("^C — Execution cancelled.\n")
-        else:
-            cancelled = handle.cancel()
-            if cancelled:
+            stderr.flush()
+            return False
+        try:
+            if handle.cancel():
                 stderr.write("^C — Execution cancelled.\n")
-            else:
-                stderr.write("^C — Cancellation requested (waiting for engine to return).\n")
-        stderr.flush()
-        return False
+                stderr.flush()
+                return True
+            stderr.write("^C — Cancellation requested (waiting for engine to return).\n")
+            stderr.flush()
+            while not handle.done():
+                time.sleep(poll_interval)
+            try:
+                handle.result()
+            except MatlabExecutionError:
+                pass
+            return True
+        except MatlabExecutionError as exc:
+            stderr.write(f"{format_execution_error(exc, err_buf.getvalue())}\n")
+            stderr.flush()
+            return False
     except MatlabExecutionError as exc:
         stderr.write(f"{format_execution_error(exc, err_buf.getvalue())}\n")
         stderr.flush()
-        return False
+        return handle is not None
 
     buffered_err = err_buf.getvalue()
     if buffered_err:
@@ -157,6 +126,51 @@ def execute_statement(
             stderr.write("\n")
         stderr.flush()
     return True
+
+
+def execute_statement(
+    session: MatlabSession,
+    code: str,
+    *,
+    stdout: TextIO,
+    stderr: TextIO,
+    poll_interval: float = 0.02,
+    cancel_requested: Callable[[], bool] | None = None,
+) -> bool:
+    """Execute a statement and report whether its Session state can be read again."""
+    if contains_keyboard_call(code):
+        stderr.write(f"{UNSUPPORTED_KEYBOARD_MESSAGE}\n")
+        stderr.flush()
+        return False
+
+    err_buf = io.StringIO()
+    return _run_execution_handle(
+        lambda: session.eval_async(code, stdout=stdout, stderr=err_buf),
+        stderr=stderr,
+        err_buf=err_buf,
+        poll_interval=poll_interval,
+        cancel_requested=cancel_requested,
+    )
+
+
+def inspect_variable(
+    session: MatlabSession,
+    name: str,
+    *,
+    stdout: TextIO,
+    stderr: TextIO,
+    poll_interval: float = 0.02,
+    cancel_requested: Callable[[], bool] | None = None,
+) -> bool:
+    """Display a Workspace variable via Engine scope without mutating `ans`."""
+    err_buf = io.StringIO()
+    return _run_execution_handle(
+        lambda: session.inspect_variable_async(name, stdout=stdout, stderr=err_buf),
+        stderr=stderr,
+        err_buf=err_buf,
+        poll_interval=poll_interval,
+        cancel_requested=cancel_requested,
+    )
 
 
 def _select_shared_session_interactively(
@@ -204,23 +218,27 @@ def run_repl(
     editing_mode: ConfigEditingMode = "emacs",
     clear_screen: Callable[[], None] | None = None,
     poll_interval: float = 0.02,
+    panels: TerminalPanels | None = None,
 ) -> int:
-    """Open a Managed or Shared Session, run optional startup code, and enter `>>` REPL."""
+    """Open a Managed or Shared Session, run optional startup code, and enter interactive loop."""
+    del history_path, editing_mode
+    if panels is None and prompt_driver is None:
+        raise ValueError("Either panels or prompt_driver must be provided")
+
     workspace_vars: list[str] = []
     session_cwd: Path = cwd
     completer = MatlabCompleter(
         get_workspace_vars=lambda: workspace_vars,
         get_cwd=lambda: session_cwd,
+        meta_commands=META_COMMAND_NAMES + (panels.commands if panels is not None else ()),
     )
-    driver = (
-        prompt_driver
-        if prompt_driver is not None
-        else PromptToolkitDriver(
-            history_path=history_path,
-            editing_mode=editing_mode,
-            completer=completer,
-        )
-    )
+    if panels is not None:
+        panels.set_completer(completer)
+        panels.set_installation(installation)
+        driver: PromptDriver = panels
+    else:
+        assert prompt_driver is not None
+        driver = prompt_driver
 
     def choose_shared(available: tuple[str, ...]) -> str:
         return _select_shared_session_interactively(available, driver=driver, stderr=stderr)
@@ -235,26 +253,59 @@ def run_repl(
         sync_cwd_on_attach=sync_cwd_on_attach,
         choose_shared=choose_shared,
     )
+
+    def accept_state(state: SessionState) -> None:
+        nonlocal session_cwd, workspace_vars
+        session_cwd = state.cwd
+        workspace_vars = [variable.name for variable in state.variables]
+
+    def refresh_state() -> None:
+        nonlocal session_cwd, workspace_vars
+        if panels is None:
+            workspace_vars = fetch_workspace_var_names(session)
+            session_cwd = fetch_session_cwd(session, fallback=session_cwd)
+        else:
+            state = panels.refresh(session, fallback=session_cwd)
+            if state is not None:
+                accept_state(state)
+
+    def execute(code: str) -> bool:
+        if panels is None:
+            return execute_statement(session, code, stdout=stdout, stderr=stderr, poll_interval=poll_interval)
+        panels.set_executing(True)
+        try:
+            return execute_statement(
+                session, code, stdout=stdout, stderr=panels.error_stream, poll_interval=poll_interval,
+                cancel_requested=panels.take_cancel_request,
+            )
+        finally:
+            panels.set_executing(False)
+
+    def inspect_var(name: str) -> None:
+        assert panels is not None
+        panels.set_executing(True)
+        ok = False
+        try:
+            ok = inspect_variable(
+                session,
+                name,
+                stdout=stdout,
+                stderr=panels.error_stream,
+                poll_interval=poll_interval,
+                cancel_requested=panels.take_cancel_request,
+            )
+        finally:
+            panels.set_executing(False)
+        if ok:
+            refresh_state()
+
     try:
         if initial_script is not None:
-            execute_statement(
-                session,
-                matlab_run_script_statement(initial_script),
-                stdout=stdout,
-                stderr=stderr,
-                poll_interval=poll_interval,
-            )
+            execute(matlab_run_script_statement(initial_script))
         elif initial_command is not None:
-            execute_statement(
-                session,
-                initial_command,
-                stdout=stdout,
-                stderr=stderr,
-                poll_interval=poll_interval,
-            )
+            execute(initial_command)
 
-        workspace_vars = fetch_workspace_var_names(session)
-        session_cwd = fetch_session_cwd(session, fallback=session_cwd)
+        refresh_state()
 
         ready_release = f" {installation.release}" if installation.release else ""
         exit_verb = "detach" if session.is_shared else "quit"
@@ -265,7 +316,10 @@ def run_repl(
 
         while True:
             try:
-                line = driver.prompt(">> ")
+                line = (
+                    panels.prompt_command(session, accept_state, on_inspect=inspect_var)
+                    if panels is not None else driver.prompt(">> ")
+                )
             except KeyboardInterrupt:
                 continue
             except EOFError:
@@ -277,6 +331,8 @@ def run_repl(
                 continue
 
             if is_meta_command(line):
+                if panels is not None and panels.handle_meta_command(line, session_cwd):
+                    continue
                 outcome = dispatch_meta_command(
                     line,
                     session=session,
@@ -285,37 +341,47 @@ def run_repl(
                     cwd=session_cwd,
                     stdout=stdout,
                     stderr=stderr,
-                    clear_screen=clear_screen,
                     choose_shared=choose_shared,
+                    include_tips=(panels is None),
                 )
                 if outcome.action == "exit":
+                    if panels is not None and not panels.confirm_exit():
+                        continue
                     break
                 if outcome.action == "switch" and outcome.new_session is not None:
                     session = outcome.new_session
-                    workspace_vars = fetch_workspace_var_names(session)
-                    session_cwd = fetch_session_cwd(session, fallback=cwd)
+                    session_cwd = cwd
+                    workspace_vars = []
+                    refresh_state()
                 elif line.strip().lower().startswith(".vars"):
-                    workspace_vars = fetch_workspace_var_names(session)
+                    refresh_state()
+                elif panels is not None and line.strip().lower() == ".help":
+                    panels.write_help()
                 continue
 
             if is_clear_command(line):
                 clear_terminal_screen(stdout, clear_screen)
+                if session.is_shared:
+                    try:
+                        session.eval("clc", stdout=io.StringIO(), stderr=io.StringIO())
+                    except MatlabShellError as exc:
+                        stderr.write(
+                            f"Warning: Cleared local screen, but failed to clear Shared Session: {exc}\n"
+                        )
+                        stderr.flush()
                 continue
 
             if is_exit_command(line):
+                if panels is not None and not panels.confirm_exit():
+                    continue
                 break
 
-            if execute_statement(
-                session,
-                line,
-                stdout=stdout,
-                stderr=stderr,
-                poll_interval=poll_interval,
-            ):
-                workspace_vars = fetch_workspace_var_names(session)
-                session_cwd = fetch_session_cwd(session, fallback=session_cwd)
+            if execute(line):
+                refresh_state()
         return 0
     finally:
+        if panels is not None:
+            panels.cancel_pending()
         was_shared = session.is_shared
         shared_name = session.session_name
         session.close()

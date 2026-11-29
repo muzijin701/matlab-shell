@@ -1,4 +1,4 @@
-"""Local MATLAB installation discovery (MATLAB R2024a+)."""
+"""Local MATLAB installation discovery (MATLAB R2023b+)."""
 
 from __future__ import annotations
 
@@ -13,8 +13,8 @@ from pathlib import Path
 
 from matlab_shell.errors import MatlabDiscoveryError
 
-MIN_SUPPORTED_RELEASE: tuple[int, int] = (2024, 1)
-MIN_SUPPORTED_RELEASE_NAME = "R2024a"
+MIN_SUPPORTED_RELEASE: tuple[int, int] = (2023, 2)
+MIN_SUPPORTED_RELEASE_NAME = "R2023b"
 
 _RELEASE_RE = re.compile(r"^R(\d{4})([ab])$", re.IGNORECASE)
 _EMBEDDED_RELEASE_RE = re.compile(r"R\d{4}[ab]", re.IGNORECASE)
@@ -57,7 +57,7 @@ def parse_release_key(release: str | None) -> tuple[int, int] | None:
 
 
 def is_supported_release(release: str | None) -> bool:
-    """Return True when the release is >= R2024a (or unknown)."""
+    """Return True when the release is >= R2023b (or unknown)."""
     key = parse_release_key(release)
     if key is None:
         return True
@@ -206,7 +206,7 @@ def discover_matlab(
     registry_candidates: Sequence[Path] | None = None,
     arch: str | None = None,
 ) -> MatlabInstallation:
-    """Locate a supported local MATLAB R2024a+ installation using the 5-level chain."""
+    """Locate a supported local MATLAB R2023b+ installation using the 5-level chain."""
     resolved_arch = arch or get_platform_arch()
     env_map = os.environ if env is None else env
     which_fn = shutil.which if which is None else which

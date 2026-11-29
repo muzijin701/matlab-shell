@@ -5,7 +5,7 @@ An interactive terminal shell for driving a local MATLAB installation directly f
 ## Language
 
 **Session**:
-A running MATLAB execution environment bound to a `matlab-shell` invocation, owning a **Workspace** and a current working directory.
+A running MATLAB execution environment bound to a `matlab-shell` invocation, owning a **Workspace** and a **Session Working Directory**.
 _Avoid_: Engine, instance, process, kernel
 
 **Managed Session**:
@@ -17,8 +17,32 @@ An externally started MATLAB **Session** published for attachment; `matlab-shell
 _Avoid_: Remote session, daemon, persistent session
 
 **Workspace**:
-The in-memory variable state preserved across commands within a **Session**.
+The in-memory variables in a **Session**'s MATLAB base workspace, preserved across commands.
 _Avoid_: Scope, environment, memory
+
+**Session Working Directory**:
+The active **Session**'s current MATLAB folder, as reported by `pwd`.
+
+**Files Pane**:
+The area of the interactive terminal interface that shows the local directory tree rooted at the **Session Working Directory**.
+
+**Workspace Pane**:
+The area of the interactive terminal interface that shows variables in the active **Session**'s **Workspace**.
+
+**Command Area**:
+The area of the interactive terminal interface that contains **Command Input** and **Command Output**.
+
+**Command Input**:
+The editable part of the **Command Area** where users enter MATLAB statements and **Meta-Commands**.
+
+**Command Output**:
+The transcript in the **Command Area**, containing submitted commands, MATLAB output, and messages from `matlab-shell`.
+
+**Command History**:
+The list of previously submitted commands available for recall in **Command Input**.
+
+**Editor Pane**:
+The area of the interactive terminal interface where an open text file is displayed for reading and editing.
 
 **One-Shot Execution**:
 Running a single `.m` script file or inline MATLAB expression directly from the command line and exiting upon completion, without entering the interactive prompt.
@@ -29,5 +53,5 @@ A `.`-prefixed control command entered at the interactive prompt to manage `matl
 _Avoid_: Slash command, magic command, builtin
 
 **Intercepted Command**:
-A standalone MATLAB command (`exit`, `quit`, or `clc`) caught at the interactive prompt and handled locally by `matlab-shell` instead of being forwarded to the **Session**.
+A standalone MATLAB command (`exit`, `quit`, or `clc`) handled specially at the interactive prompt rather than sent directly as ordinary MATLAB code.
 _Avoid_: Local alias, shell builtin, hijacked command

@@ -10,9 +10,10 @@ from typing import Literal
 
 from matlab_shell.errors import MatlabConfigError
 from matlab_shell.paths import get_config_path
+from matlab_shell.tui_theme import THEME_MODES, ThemeMode
 
 EditingMode = Literal["emacs", "vi"]
-_ALLOWED_KEYS = frozenset({"matlab_root", "editing_mode", "no_figure"})
+_ALLOWED_KEYS = frozenset({"matlab_root", "editing_mode", "no_figure", "theme"})
 
 
 @dataclass(frozen=True)
@@ -22,6 +23,7 @@ class UserConfig:
     matlab_root: str | None = None
     editing_mode: EditingMode = "emacs"
     no_figure: bool = False
+    theme: ThemeMode | None = None
     source_path: Path | None = None
 
 
@@ -76,9 +78,19 @@ def load_config(
             f"Invalid 'no_figure' in {path}: expected a boolean (true/false)."
         )
 
+    theme_raw = data.get("theme")
+    theme: ThemeMode | None = None
+    if theme_raw is not None:
+        if not isinstance(theme_raw, str) or theme_raw not in THEME_MODES:
+            raise MatlabConfigError(
+                f"Invalid 'theme' in {path}: expected 'system', 'light', or 'dark', got {theme_raw!r}."
+            )
+        theme = theme_raw  # type: ignore[assignment]
+
     return UserConfig(
         matlab_root=matlab_root,
         editing_mode=editing_mode,
         no_figure=no_figure_raw,
+        theme=theme,
         source_path=path,
     )

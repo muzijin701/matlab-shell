@@ -129,7 +129,8 @@ def test_meta_commands_and_decimal_number_distinction(tmp_path: Path) -> None:
             ".vars",       # populated
             ".info",
             ".sessions",
-            ".clear",
+            "clc",
+            ".clear",      # removed meta-command
             ".unknown",
             ".5 + 1",      # numeric expression, NOT a Meta-Command
             ".attach ExternalMATLAB",
@@ -166,19 +167,21 @@ def test_meta_commands_and_decimal_number_distinction(tmp_path: Path) -> None:
     assert "1.5000" in out_text
     assert "Shared Session (ExternalMATLAB)" in out_text
     assert cleared == [True]
+    assert "Unknown meta-command '.clear'" in err_text
     assert "Unknown meta-command '.unknown'" in err_text
     assert ".unknown" not in backend.sessions[0].eval_history
+    assert "clc" not in backend.sessions[0].eval_history
     assert backend.sessions[0].closed is True
     assert backend.sessions[1].is_shared is True
     assert backend.sessions[1].closed is True
 
 
-def test_shared_session_clc_clear_sequence_cwd_and_interactive_attach(tmp_path: Path) -> None:
+def test_shared_session_clc_syncs_desktop_cwd_and_interactive_attach(tmp_path: Path) -> None:
     matlab_root = make_fake_matlab_root(tmp_path, "R2026a", release="R2026a")
     remote_dir = tmp_path / "external_matlab_dir"
     remote_dir.mkdir()
 
-    # 1. --attach without --cd initializes Session CWD from session.pwd(), and clc stays local
+    # 1. --attach without --cd initializes Session CWD from session.pwd(), and clc clears local + forwards to Desktop
     backend = FakeSessionBackend(
         shared_sessions=("DesktopMATLAB",),
         shared_initial_cwd=str(remote_dir),
@@ -192,14 +195,14 @@ def test_shared_session_clc_clear_sequence_cwd_and_interactive_attach(tmp_path: 
         cwd=tmp_path,
         stdout=out,
         stderr=err,
-        prompt_driver=ScriptedPromptDriver([".clear", "clc", ".info", ".exit"]),
+        prompt_driver=ScriptedPromptDriver(["clc", ".info", ".exit"]),
         history_path=tmp_path / "history.txt",
         config_path=tmp_path / "missing_config.toml",
     )
     assert code == 0
-    assert out.getvalue().count(CLEAR_SCREEN_SEQUENCE) == 2
+    assert out.getvalue().count(CLEAR_SCREEN_SEQUENCE) == 1
     assert f"Session CWD:   {remote_dir}" in out.getvalue()
-    assert "clc" not in backend.sessions[0].eval_history
+    assert "clc" in backend.sessions[0].eval_history
 
     # 2. In-REPL `.attach` with multiple Shared Sessions prompts and handles cancel cleanly
     backend_multi = FakeSessionBackend(

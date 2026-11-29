@@ -43,6 +43,16 @@ def get_history_path(
     return get_data_dir(env=env, system=system, home=home) / "history.txt"
 
 
+def get_appearance_path(
+    *,
+    env: Mapping[str, str] | None = None,
+    system: str | None = None,
+    home: Path | None = None,
+) -> Path:
+    """Return the persisted UI appearance preference file path (`appearance.json`)."""
+    return get_data_dir(env=env, system=system, home=home) / "appearance.json"
+
+
 def get_config_dir(
     *,
     env: Mapping[str, str] | None = None,

@@ -15,7 +15,6 @@ META_COMMAND_NAMES: tuple[str, ...] = (
     ".sessions",
     ".attach",
     ".vars",
-    ".clear",
     ".info",
     ".exit",
 )
@@ -71,6 +70,7 @@ MATLAB_KEYWORDS: tuple[str, ...] = (
 )
 
 _META_LINE_RE = re.compile(r"^\s*(\.[A-Za-z0-9_-]*)$")
+_OPEN_ARG_RE = re.compile(r"^\s*\.open\s+(.*)$", re.IGNORECASE)
 _IDENT_SUFFIX_RE = re.compile(r"([A-Za-z_][A-Za-z0-9_]*)$")
 
 
@@ -179,10 +179,16 @@ class MatlabCompleter(Completer):
                     yield Completion(cmd, start_position=-len(prefix))
             return
 
-        # Tier 2: Path context inside quotes or after `!` shell escape
+        # Tier 2: Path context inside quotes, after `.open `, or after `!` shell escape
         quote_prefix = _extract_open_quote_prefix(line)
         if quote_prefix is not None:
             for text, start_pos in _list_path_completions(quote_prefix, self._get_cwd()):
+                yield Completion(text, start_position=start_pos)
+            return
+
+        open_match = _OPEN_ARG_RE.match(line)
+        if open_match is not None:
+            for text, start_pos in _list_path_completions(open_match.group(1), self._get_cwd()):
                 yield Completion(text, start_position=start_pos)
             return
 

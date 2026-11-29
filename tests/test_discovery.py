@@ -137,19 +137,29 @@ def test_discovery_picks_newest_supported_release(tmp_path: Path) -> None:
     assert found.release == "R2026a"
 
 
-def test_discovery_rejects_older_than_r2024a(tmp_path: Path) -> None:
-    old_root = make_fake_matlab_root(tmp_path, "R2023b", release="R2023b", with_exe=True)
-
-    with pytest.raises(MatlabDiscoveryError, match="R2024a"):
-        discover_matlab(cli_root=old_root, env={})
+def test_discovery_rejects_older_than_r2023b(tmp_path: Path) -> None:
+    old_root = make_fake_matlab_root(tmp_path, "R2023a", release="R2023a", with_exe=True)
+    supported_root = make_fake_matlab_root(tmp_path, "R2023b", release="R2023b")
 
     with pytest.raises(MatlabDiscoveryError, match="R2023b"):
+        discover_matlab(cli_root=old_root, env={})
+
+    with pytest.raises(MatlabDiscoveryError, match="R2023a"):
         discover_matlab(
             env={},
             which=lambda _cmd: str(old_root / "bin" / "matlab"),
             default_candidates=[old_root],
             registry_candidates=[],
         )
+
+    found = discover_matlab(
+        env={},
+        which=lambda _cmd: None,
+        default_candidates=[old_root, supported_root],
+        registry_candidates=[],
+    )
+    assert found.root == supported_root
+    assert found.release == "R2023b"
 
 
 def test_explicit_invalid_root_fails_without_fallback(tmp_path: Path) -> None:
@@ -184,6 +194,6 @@ def test_missing_matlab_error_has_actionable_guidance(tmp_path: Path) -> None:
         )
 
     msg = str(exc_info.value)
-    assert "R2024a" in msg
+    assert "R2023b" in msg
     assert "--matlab-root" in msg
     assert "MATLAB_SHELL_ROOT" in msg

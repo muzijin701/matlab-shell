@@ -6,14 +6,22 @@ import importlib
 import io
 import os
 import platform
+import re
 import sys
 from pathlib import Path
 from typing import Any, Protocol, TextIO
 
 from matlab_shell.discovery import MatlabInstallation, get_platform_arch
 from matlab_shell.errors import MatlabExecutionError, MatlabLoadError
+from matlab_shell.session_state import (
+    ENGINE_INSPECT_FN,
+    ENGINE_SNAPSHOT_FN,
+    SessionState,
+    parse_workspace_snapshot_json,
+)
 
 _DLL_DIRECTORY_HANDLES: list[Any] = []
+_MATLAB_IDENTIFIER = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 
 
 class ExecutionHandle(Protocol):
@@ -45,6 +53,14 @@ class MatlabSession(Protocol):
     def eval(self, code: str, *, stdout: TextIO, stderr: TextIO) -> None: ...
 
     def eval_async(self, code: str, *, stdout: TextIO, stderr: TextIO) -> ExecutionHandle: ...
+
+    def snapshot_async(self) -> ExecutionHandle:
+        """Asynchronously capture SessionState without mutating Workspace or invoking overloaded methods."""
+        ...
+
+    def inspect_variable_async(self, name: str, *, stdout: TextIO, stderr: TextIO) -> ExecutionHandle:
+        """Asynchronously display a Workspace variable in Engine scope without mutating `ans`."""
+        ...
 
     def close(self) -> None: ...
 
@@ -107,10 +123,16 @@ class _FutureExecutionHandle:
         self._err_stream = err_stream
 
     def done(self) -> bool:
-        return bool(self._future.done())
+        try:
+            return bool(self._future.done())
+        except Exception as exc:
+            raise MatlabExecutionError(str(exc)) from exc
 
     def cancel(self) -> bool:
-        return bool(self._future.cancel())
+        try:
+            return bool(self._future.cancel())
+        except Exception as exc:
+            raise MatlabExecutionError(str(exc)) from exc
 
     def result(self) -> Any:
         try:
@@ -167,6 +189,186 @@ def load_matlab_engine_module(installation: MatlabInstallation) -> Any:
         ) from exc
 
 
+class _WorkspaceSnapshotHandle:
+    """Async handle executing `str2func` -> `who` -> `feval` immune to base var shadowing."""
+
+    def __init__(self, session: RealMatlabSession, fn_expr: str) -> None:
+        self._session = session
+        self._fn_expr = fn_expr
+        self._error: MatlabExecutionError | None = None
+        self._result = ""
+        self._finished = False
+        try:
+            if session._snapshot_fn is None:
+                self._phase = "compile"
+                self._future = session._eng.str2func(fn_expr, nargout=1, background=True)
+            else:
+                self._phase = "who"
+                self._future = session._eng.feval("who", nargout=1, background=True)
+        except Exception as exc:
+            raise MatlabExecutionError(str(exc)) from exc
+
+    def _advance(self) -> bool:
+        if self._phase == "compile":
+            self._session._snapshot_fn = self._future.result()
+            next_future = self._session._eng.feval("who", nargout=1, background=True)
+            self._future = next_future
+            self._phase = "who"
+            return False
+        if self._phase == "who":
+            names = list(self._future.result() or [])
+            next_future = self._session._eng.feval(
+                self._session._snapshot_fn,
+                names,
+                nargout=1,
+                background=True,
+            )
+            self._future = next_future
+            self._phase = "eval"
+            return False
+        self._result = str(self._future.result())
+        self._finished = True
+        return True
+
+    def done(self) -> bool:
+        if self._finished:
+            return True
+        try:
+            if not self._future.done():
+                return False
+            return self._advance()
+        except Exception as exc:
+            self._error = MatlabExecutionError(str(exc))
+            self._finished = True
+            return True
+
+    def cancel(self) -> bool:
+        if self._finished:
+            return False
+        try:
+            cancelled = bool(self._future.cancel())
+            if cancelled:
+                self._finished = True
+            return cancelled
+        except Exception as exc:
+            raise MatlabExecutionError(str(exc)) from exc
+
+    def result(self) -> SessionState:
+        if self._error is not None:
+            raise self._error
+        if self._finished:
+            return parse_workspace_snapshot_json(self._result)
+        try:
+            while not self._advance():
+                pass
+            return parse_workspace_snapshot_json(self._result)
+        except MatlabExecutionError as exc:
+            self._error = exc
+            self._finished = True
+            raise
+        except Exception as exc:
+            self._error = MatlabExecutionError(str(exc))
+            self._finished = True
+            raise self._error from exc
+
+
+class _InspectVariableHandle:
+    """Async handle compiling/invoking `ENGINE_INSPECT_FN` in Engine scope."""
+
+    def __init__(
+        self,
+        session: RealMatlabSession,
+        name: str,
+        *,
+        stdout: TextIO,
+        stderr: TextIO,
+    ) -> None:
+        self._session = session
+        self._name = name
+        self._out_stream = _FlushingStream(stdout)
+        self._err_stream = _FlushingStream(stderr)
+        self._error: MatlabExecutionError | None = None
+        self._finished = False
+        try:
+            if session._inspect_fn is None:
+                self._phase = "compile"
+                self._future = session._eng.str2func(ENGINE_INSPECT_FN, nargout=1, background=True)
+            else:
+                self._phase = "inspect"
+                self._future = session._eng.feval(
+                    session._inspect_fn,
+                    name,
+                    nargout=0,
+                    background=True,
+                    stdout=self._out_stream,
+                    stderr=self._err_stream,
+                )
+        except Exception as exc:
+            raise MatlabExecutionError(str(exc)) from exc
+
+    def _advance(self) -> bool:
+        if self._phase == "compile":
+            self._session._inspect_fn = self._future.result()
+            next_future = self._session._eng.feval(
+                self._session._inspect_fn,
+                self._name,
+                nargout=0,
+                background=True,
+                stdout=self._out_stream,
+                stderr=self._err_stream,
+            )
+            self._future = next_future
+            self._phase = "inspect"
+            return False
+        self._future.result()
+        self._finished = True
+        return True
+
+    def done(self) -> bool:
+        if self._finished:
+            return True
+        try:
+            if not self._future.done():
+                return False
+            return self._advance()
+        except Exception as exc:
+            self._error = MatlabExecutionError(str(exc))
+            self._finished = True
+            return True
+
+    def cancel(self) -> bool:
+        if self._finished:
+            return False
+        try:
+            cancelled = bool(self._future.cancel())
+            if cancelled:
+                self._finished = True
+            return cancelled
+        except Exception as exc:
+            raise MatlabExecutionError(str(exc)) from exc
+
+    def result(self) -> None:
+        try:
+            if self._error is not None:
+                raise self._error
+            if self._finished:
+                return None
+            while not self._advance():
+                pass
+            return None
+        except MatlabExecutionError as exc:
+            self._error = exc
+            self._finished = True
+            raise
+        except Exception as exc:
+            self._error = MatlabExecutionError(str(exc))
+            self._finished = True
+            raise self._error from exc
+        finally:
+            self._out_stream.drain_buffered()
+            self._err_stream.drain_buffered()
+
+
 class RealMatlabSession:
     """Live MATLAB Session backed by a `matlab.engine.MatlabEngine` instance."""
 
@@ -183,6 +385,8 @@ class RealMatlabSession:
         self._is_shared = is_shared
         self._session_name = session_name
         self._closed = False
+        self._snapshot_fn: Any = None
+        self._inspect_fn: Any = None
 
     @property
     def installation(self) -> MatlabInstallation:
@@ -207,6 +411,23 @@ class RealMatlabSession:
             return str(self._eng.pwd(nargout=1))
         except Exception as exc:
             raise MatlabExecutionError(str(exc)) from exc
+
+    def who(self) -> list[str]:
+        """List base Workspace variable names without relying on base scope lookup."""
+        try:
+            return [str(name) for name in (self._eng.feval("who", nargout=1) or [])]
+        except Exception as exc:
+            raise MatlabExecutionError(str(exc)) from exc
+
+    def snapshot_async(self) -> ExecutionHandle:
+        """Asynchronously capture CWD and Workspace SessionState via Engine scope handles."""
+        return _WorkspaceSnapshotHandle(self, ENGINE_SNAPSHOT_FN)
+
+    def inspect_variable_async(self, name: str, *, stdout: TextIO, stderr: TextIO) -> ExecutionHandle:
+        """Asynchronously display a base Workspace variable via Engine scope closure capture."""
+        if not _MATLAB_IDENTIFIER.match(name):
+            raise MatlabExecutionError(f"Invalid variable name: {name}")
+        return _InspectVariableHandle(self, name, stdout=stdout, stderr=stderr)
 
     def eval(self, code: str, *, stdout: TextIO, stderr: TextIO) -> None:
         out_w = _FlushingStream(stdout)

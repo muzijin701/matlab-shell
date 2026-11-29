@@ -59,10 +59,20 @@ def fetch_session_cwd(session: MatlabSession, fallback: Path) -> Path:
 
 def fetch_workspace_var_names(session: MatlabSession) -> list[str]:
     """Read current Workspace variable names without creating temporary variables."""
+    who_fn = getattr(session, "who", None)
+    if callable(who_fn):
+        try:
+            return [str(name) for name in who_fn()]
+        except MatlabShellError:
+            return []
     out = io.StringIO()
     err = io.StringIO()
     try:
-        session.eval("cellfun(@(x) fprintf('%s\\n', x), who);", stdout=out, stderr=err)
+        session.eval(
+            "builtin('cellfun', @(x) builtin('fprintf', '%s\\n', x), builtin('who'));",
+            stdout=out,
+            stderr=err,
+        )
     except MatlabShellError:
         return []
     return [line.strip() for line in out.getvalue().splitlines() if line.strip()]
@@ -133,8 +143,8 @@ def dispatch_meta_command(
     cwd: Path,
     stdout: TextIO,
     stderr: TextIO,
-    clear_screen: Callable[[], None] | None = None,
     choose_shared: Callable[[tuple[str, ...]], str] | None = None,
+    include_tips: bool = True,
 ) -> MetaCommandResult:
     """Execute a `.`-prefixed Meta-Command."""
     try:
@@ -151,12 +161,14 @@ def dispatch_meta_command(
             "  .sessions        List available Shared Sessions\n"
             "  .attach [name]   Attach to a Shared Session\n"
             "  .vars            Display Workspace variables (whos)\n"
-            "  .clear           Clear the terminal screen\n"
             "  .info            Show bound MATLAB path, version, and active Session\n"
             "  .exit            Exit matlab-shell (or detach from Shared Session)\n"
-            "Tips: Alt+Enter inserts a newline, !cmd runs a shell command, "
-            "clc clears screen, Ctrl+C cancels execution, exit or Ctrl+D exits.\n"
         )
+        if include_tips:
+            stdout.write(
+                "Tips: Alt+Enter inserts a newline, !cmd runs a shell command, "
+                "clc clears screen, Ctrl+C cancels execution, exit or Ctrl+D exits.\n"
+            )
         stdout.flush()
         return MetaCommandResult(action="continue")
 
@@ -226,10 +238,6 @@ def dispatch_meta_command(
         else:
             stdout.write("(Workspace is empty)\n")
         stdout.flush()
-        return MetaCommandResult(action="continue")
-
-    if cmd == ".clear":
-        clear_terminal_screen(stdout, clear_screen)
         return MetaCommandResult(action="continue")
 
     if cmd == ".info":

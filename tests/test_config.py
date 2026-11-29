@@ -20,6 +20,7 @@ def test_missing_config_returns_defaults_silently(tmp_path: Path) -> None:
     assert cfg.matlab_root is None
     assert cfg.editing_mode == "emacs"
     assert cfg.no_figure is False
+    assert cfg.theme is None
     assert cfg.source_path is None
 
 
@@ -31,13 +32,14 @@ def test_config_applies_and_respects_precedence(tmp_path: Path) -> None:
 
     cfg_file = tmp_path / "config.toml"
     cfg_file.write_text(
-        f'matlab_root = "{r_cfg.as_posix()}"\nediting_mode = "vi"\nno_figure = true\n',
+        f'matlab_root = "{r_cfg.as_posix()}"\nediting_mode = "vi"\nno_figure = true\ntheme = "dark"\n',
         encoding="utf-8",
     )
 
     loaded = load_config(cfg_file)
     assert loaded.editing_mode == "vi"
     assert loaded.no_figure is True
+    assert loaded.theme == "dark"
 
     # config.toml beats PATH and applies no_figure=true
     backend1 = FakeSessionBackend()
@@ -91,6 +93,7 @@ def test_config_applies_and_respects_precedence(tmp_path: Path) -> None:
         'unknown_option = "foo"\n',
         'editing_mode = "nano"\n',
         'no_figure = "yes"\n',
+        'theme = "purple"\n',
         "matlab_root = 123\n",
     ],
 )

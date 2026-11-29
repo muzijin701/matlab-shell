@@ -7,7 +7,6 @@ from pathlib import Path
 from typing import TextIO
 
 import pytest
-from prompt_toolkit.history import FileHistory
 from prompt_toolkit.input.defaults import create_pipe_input
 from prompt_toolkit.output.defaults import DummyOutput
 from pygments.lexers.matlab import MatlabLexer
@@ -20,7 +19,7 @@ from matlab_shell.errors import (
     contains_keyboard_call,
 )
 from matlab_shell.paths import get_history_path
-from matlab_shell.repl import PromptToolkitDriver
+from matlab_shell.tui import TerminalPanels
 from tests.fakes import FakeExecutionHandle, FakeSessionBackend, ScriptedPromptDriver
 from tests.test_discovery import make_fake_matlab_root
 
@@ -125,36 +124,42 @@ def test_interactive_flag_runs_script_then_enters_repl(tmp_path: Path) -> None:
 
 
 def test_history_persists_across_sessions_in_plain_text_file(tmp_path: Path) -> None:
+    from prompt_toolkit.history import FileHistory
+
     history_file = tmp_path / "nested" / "history.txt"
     with create_pipe_input() as pipe:
-        driver1 = PromptToolkitDriver(
+        panels = TerminalPanels(
+            cwd=tmp_path,
             history_path=history_file,
-            pt_input=pipe,
-            pt_output=DummyOutput(),
+            terminal_input=pipe,
+            terminal_output=DummyOutput(),
         )
-        pipe.send_text("x = 123;\r")
-        assert driver1.prompt(">> ") == "x = 123;"
+        panels.command.buffer.history.append_string("x = 123;")
 
     assert history_file.is_file()
     assert "x = 123;" in history_file.read_text(encoding="utf-8")
 
-    # Reload in a brand-new FileHistory / PromptToolkitDriver
     reloaded = FileHistory(str(history_file))
     assert "x = 123;" in list(reloaded.load_history_strings())
 
 
-def test_prompt_toolkit_driver_configures_matlab_lexer_and_history(tmp_path: Path) -> None:
+def test_terminal_panels_configures_matlab_lexer_history_and_manual_completion(
+    tmp_path: Path,
+) -> None:
+    from prompt_toolkit.history import FileHistory
+
     history_file = tmp_path / "history.txt"
     with create_pipe_input() as pipe:
-        driver = PromptToolkitDriver(
+        panels = TerminalPanels(
+            cwd=tmp_path,
             history_path=history_file,
-            pt_input=pipe,
-            pt_output=DummyOutput(),
+            terminal_input=pipe,
+            terminal_output=DummyOutput(),
         )
-        assert isinstance(driver.session.history, FileHistory)
-        assert driver.session.enable_history_search is True
-        assert driver.session.lexer is not None
-        assert driver.session.lexer.pygments_lexer_cls is MatlabLexer
+        assert isinstance(panels.command.buffer.history, FileHistory)
+        assert panels.command.buffer.complete_while_typing() is False
+        assert panels.command.lexer is not None
+        assert panels.command.lexer.pygments_lexer_cls is MatlabLexer
 
 
 def test_ctrl_c_idle_clears_buffer_and_active_cancels_execution(tmp_path: Path) -> None:
@@ -343,9 +348,59 @@ def test_clc_intercept_cd_sync_and_ctrl_c_before_handle(tmp_path: Path) -> None:
     assert code_int == 0
     assert "Execution cancelled" in err_int.getvalue()
 
-    # Verify PromptToolkitDriver completer sees updated Session CWD after cd
+    # Ctrl+C when cancel() or done() raises MatlabExecutionError stays in REPL and reports diagnostic
+    class FailingCancelHandle(FakeExecutionHandle):
+        def done(self) -> bool:
+            if self._poll_count >= 1:
+                raise KeyboardInterrupt
+            self._poll_count += 1
+            return False
+
+        def cancel(self) -> bool:
+            raise MatlabExecutionError("cancel failed")
+
+    class FailingWaitHandle(FakeExecutionHandle):
+        def done(self) -> bool:
+            self._poll_count += 1
+            if self._poll_count == 2:
+                raise KeyboardInterrupt
+            if self._poll_count >= 3:
+                raise MatlabExecutionError("poll failed")
+            return False
+
+        def cancel(self) -> bool:
+            return False
+
+    def fail_on_cancel_handler(code: str, stdout: TextIO, _stderr: TextIO) -> FakeExecutionHandle:
+        if code == "task1":
+            return FailingCancelHandle()
+        if code == "task2":
+            return FailingWaitHandle()
+        stdout.write("recovered\n")
+        return FakeExecutionHandle()
+
+    err_cancel = io.StringIO()
+    out_cancel = io.StringIO()
+    code_cancel = run_cli(
+        [],
+        backend=FakeSessionBackend(async_handler=fail_on_cancel_handler),
+        env={"MATLAB_SHELL_ROOT": str(matlab_root)},
+        cwd=tmp_path,
+        stdout=out_cancel,
+        stderr=err_cancel,
+        prompt_driver=ScriptedPromptDriver(["task1", "task2", "disp('ok')", ".exit"]),
+        history_path=tmp_path / "history_cancel_err.txt",
+        config_path=tmp_path / "missing_config.toml",
+    )
+    assert code_cancel == 0
+    assert "cancel failed" in err_cancel.getvalue()
+    assert "poll failed" in err_cancel.getvalue()
+    assert "recovered" in out_cancel.getvalue()
+
+    # Verify run_repl wires MatlabCompleter with live Session CWD
+    from unittest.mock import patch
+
     from matlab_shell.discovery import MatlabInstallation
-    from matlab_shell.repl import PromptToolkitDriver
 
     captured_completer: list[MatlabCompleter] = []
 
@@ -367,7 +422,6 @@ def test_clc_intercept_cd_sync_and_ctrl_c_before_handle(tmp_path: Path) -> None:
             return step
 
     # Build a completer directly mirroring run_repl wiring and test via run_repl
-    _ = PromptToolkitDriver
     session_backend = FakeSessionBackend(
         default_handler=lambda code, _o, _e: setattr(
             session_backend.sessions[-1], "cwd", str(subdir)
@@ -378,7 +432,6 @@ def test_clc_intercept_cd_sync_and_ctrl_c_before_handle(tmp_path: Path) -> None:
     inst = MatlabInstallation(root=matlab_root, release="R2026a", version="26.1", source="env")
 
     # Hook MatlabCompleter via monkeypatch-free inspection: check run_repl uses live cwd
-    from unittest.mock import patch
 
     orig_completer_cls = MatlabCompleter
 

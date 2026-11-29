@@ -1,13 +1,13 @@
 [project]
 name = "matlab-shell"
-version = "0.1.1"
+version = "0.2.0"
 description = "Interactive MATLAB CLI shell in your terminal"
 readme = "README.md"
 license = "MIT"
 authors = [
     { name = "chenjinchi", email = "muzijin702@gmail.com" }
 ]
-requires-python = ">=3.12,<3.14"
+requires-python = ">=3.11,<3.14"
 dependencies = [
     "prompt-toolkit>=3.0.48",
     "pygments>=2.18",
@@ -33,7 +33,7 @@ dev = [
 testpaths = ["tests"]
 pythonpath = ["."]
 markers = [
-    "matlab: opt-in smoke tests requiring a local MATLAB R2024a+ installation",
+    "matlab: opt-in smoke tests requiring a local MATLAB R2023b+ installation",
 ]
 
 [build-system]
@@ -41,7 +41,7 @@ requires = ["uv_build>=0.13.10,<0.14.0"]
 build-backend = "uv_build"
 
 [tool.ruff]
-target-version = "py312"
+target-version = "py311"
 line-length = 100
 
 [tool.ruff.lint]

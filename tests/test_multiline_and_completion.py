@@ -105,9 +105,15 @@ def test_tiered_tab_completion(tmp_path: Path) -> None:
     all_meta = [c.text for c in completer.get_completions(Document("."), event)]
     assert ".help" in all_meta and ".exit" in all_meta
 
-    # Tier 2: Path inside quotes and after `!`
+    # Tier 2: Path inside quotes, after `.open `, and after `!`
     quote_texts = [c.text for c in completer.get_completions(Document("run('my_"), event)]
     assert quote_texts == ["my_solver.m"]
+
+    open_texts = [c.text for c in completer.get_completions(Document(".open no"), event)]
+    assert open_texts == ["notes.txt"]
+
+    open_sub_texts = [c.text for c in completer.get_completions(Document(".open sub"), event)]
+    assert open_sub_texts == ["subdir/"]
 
     dir_texts = [c.text for c in completer.get_completions(Document("!type sub"), event)]
     assert dir_texts == ["subdir/"]

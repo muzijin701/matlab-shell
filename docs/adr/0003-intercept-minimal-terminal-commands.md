@@ -4,15 +4,16 @@ status: accepted
 
 # Intercept Only Minimal Standalone Terminal Commands (exit, quit, clc)
 
-Under the official MATLAB Engine API for Python ([ADR-0001](0001-use-matlab-engine-api.md)), MATLAB runs without a Desktop Command Window and does not expose UI events such as the private MVM `clc` event used by MathWorks' VS Code extension. Forwarding `clc` to the engine is a silent no-op, and forwarding `exit` or `quit` in a **Shared Session** would shut down an external MATLAB Desktop rather than detaching the terminal client. Therefore, `matlab-shell` intercepts only standalone top-level `exit`, `quit`, and `clc` (with optional trailing semicolon) at the interactive prompt.
+Under the official MATLAB Engine API for Python ([ADR-0001](0001-use-matlab-engine-api.md)), a headless **Managed Session** has no Desktop Command Window, so forwarding `clc` to it is a silent no-op, while forwarding `exit` or `quit` in a **Shared Session** would shut down an external MATLAB Desktop rather than detaching the terminal client. Therefore, `matlab-shell` intercepts only standalone top-level `exit`, `quit`, and `clc` (with optional trailing semicolon) at the interactive prompt, and removes the redundant `.clear` **Meta-Command** so clearing always uses `clc`.
 
 ## Considered Options
 
-- **Minimal standalone allowlist (chosen)**: Intercept only standalone `exit`, `quit`, and `clc` at the prompt as **Intercepted Commands**. Both `clc` and `.clear` clear the visible screen and scrollback buffer via `\x1b[2J\x1b[3J\x1b[1;1H`, and `clc` in a **Shared Session** stays strictly terminal-local without altering the external MATLAB Desktop Command Window.
-- **Pure passthrough (`.exit` and `.clear` only)**: Forces MATLAB users out of muscle-memory `clc` / `exit` / `quit` commands and risks accidentally closing a **Shared Session** via `exit`.
+- **Minimal standalone allowlist with Shared Session `clc` forwarding (chosen)**: Intercept only standalone `exit`, `quit`, and `clc` as **Intercepted Commands**, and drop `.clear`. `exit` / `quit` exit a **Managed Session** or detach cleanly from a **Shared Session** without closing MATLAB Desktop. `clc` always clears the local **Command Area** and, when attached to a **Shared Session**, also forwards `clc` to the **Session** so the external MATLAB Desktop Command Window clears in sync.
+- **Terminal-local `clc` plus separate `.clear` Meta-Command**: Keeps `clc` from clearing MATLAB Desktop, but breaks user expectations of a shared command window and duplicates clearing across two commands.
 - **Rewriting compound statements or hooking private MVM events**: Fragile parsing of arbitrary MATLAB code or reliance on undocumented internal MATLAB interfaces rejected in [ADR-0001](0001-use-matlab-engine-api.md).
 
 ## Consequences
 
-- All other MATLAB commands (`clear`, `whos`, `cd`, etc.), compound lines (such as `x = 1; clc`), and `.m` scripts are forwarded unmodified to the **Session**.
-- `clc` inside `.m` scripts or compound statements remains a silent no-op under the headless engine; users expecting terminal clearing inside interactive sessions use standalone `clc` or `.clear`.
+- `clc` synchronization in a **Shared Session** is one-way (`matlab-shell` → MATLAB Desktop): the official MATLAB Engine API does not expose Desktop Command Window clear events, so running `clc` inside MATLAB Desktop cannot automatically clear `matlab-shell`'s **Command Area**.
+- If forwarding `clc` to a **Shared Session** fails (for example, if the session is unreachable), local clearing still succeeds and a brief error is reported.
+- All other MATLAB commands (`clear`, `whos`, `cd`, etc.), compound lines (such as `x = 1; clc`), and `.m` scripts are forwarded unmodified to the **Session**; `clc` inside `.m` scripts remains a no-op under a headless **Managed Session**.

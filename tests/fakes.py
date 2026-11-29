@@ -2,13 +2,20 @@
 
 from __future__ import annotations
 
+import io
 from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any, TextIO
 
 from matlab_shell.backend import ExecutionHandle, MatlabSession
 from matlab_shell.discovery import MatlabInstallation
 from matlab_shell.errors import MatlabExecutionError
+from matlab_shell.session_state import (
+    WORKSPACE_QUERY,
+    SessionState,
+    parse_workspace_snapshot_json,
+)
 
 
 @dataclass
@@ -52,6 +59,30 @@ class FakeExecutionHandle:
         return self._outcome
 
 
+class _FakeSnapshotHandle:
+    """Adapter converting FakeMatlabSession eval_async(WORKSPACE_QUERY) output into SessionState."""
+
+    def __init__(self, handle: ExecutionHandle, buf: io.StringIO, fallback_cwd: str) -> None:
+        self._handle = handle
+        self._buf = buf
+        self._fallback_cwd = fallback_cwd
+
+    def done(self) -> bool:
+        return self._handle.done()
+
+    def cancel(self) -> bool:
+        return self._handle.cancel()
+
+    def result(self) -> SessionState:
+        res = self._handle.result()
+        if isinstance(res, SessionState):
+            return res
+        raw = self._buf.getvalue().strip()
+        if raw:
+            return parse_workspace_snapshot_json(raw)
+        return SessionState(Path(self._fallback_cwd or "."))
+
+
 class FakeMatlabSession:
     """In-memory MatlabSession fake recording all interactions."""
 
@@ -64,15 +95,20 @@ class FakeMatlabSession:
         initial_cwd: str = "",
         handler: Callable[[str, TextIO, TextIO], None] | None = None,
         async_handler: Callable[[str, TextIO, TextIO], ExecutionHandle] | None = None,
+        snapshot_handler: Callable[[], ExecutionHandle] | None = None,
+        inspect_handler: Callable[[str, TextIO, TextIO], ExecutionHandle] | None = None,
     ) -> None:
         self._installation = installation
         self._is_shared = is_shared
         self._session_name = session_name
         self._handler = handler
         self._async_handler = async_handler
+        self._snapshot_handler = snapshot_handler
+        self._inspect_handler = inspect_handler
         self.cwd = initial_cwd
         self.cwd_history: list[str] = []
         self.eval_history: list[str] = []
+        self.inspect_history: list[str] = []
         self.handles: list[ExecutionHandle] = []
         self.closed = False
 
@@ -115,6 +151,24 @@ class FakeMatlabSession:
         self.handles.append(handle)
         return handle
 
+    def snapshot_async(self) -> ExecutionHandle:
+        if self._snapshot_handler is not None:
+            handle = self._snapshot_handler()
+            self.handles.append(handle)
+            return handle
+        buf = io.StringIO()
+        handle = self.eval_async(WORKSPACE_QUERY, stdout=buf, stderr=io.StringIO())
+        return _FakeSnapshotHandle(handle, buf, self.cwd)
+
+    def inspect_variable_async(self, name: str, *, stdout: TextIO, stderr: TextIO) -> ExecutionHandle:
+        self.inspect_history.append(name)
+        if self._inspect_handler is not None:
+            handle = self._inspect_handler(name, stdout, stderr)
+        else:
+            handle = FakeExecutionHandle()
+        self.handles.append(handle)
+        return handle
+
     def close(self) -> None:
         self.closed = True
 
@@ -136,6 +190,8 @@ class FakeSessionBackend:
         responses: dict[str, EvalScriptResponse] | None = None,
         default_handler: Callable[[str, TextIO, TextIO], None] | None = None,
         async_handler: Callable[[str, TextIO, TextIO], ExecutionHandle] | None = None,
+        snapshot_handler: Callable[[], ExecutionHandle] | None = None,
+        inspect_handler: Callable[[str, TextIO, TextIO], ExecutionHandle] | None = None,
         shared_sessions: tuple[str, ...] = (),
         shared_initial_cwd: str = "",
         start_error: Exception | None = None,
@@ -143,6 +199,8 @@ class FakeSessionBackend:
         self.responses = responses or {}
         self.default_handler = default_handler
         self.async_handler = async_handler
+        self.snapshot_handler = snapshot_handler
+        self.inspect_handler = inspect_handler
         self.shared_sessions = shared_sessions
         self.shared_initial_cwd = shared_initial_cwd
         self.start_error = start_error
@@ -181,6 +239,8 @@ class FakeSessionBackend:
             is_shared=False,
             handler=self._handle_eval,
             async_handler=self.async_handler,
+            snapshot_handler=self.snapshot_handler,
+            inspect_handler=self.inspect_handler,
         )
         self.sessions.append(session)
         return session
@@ -200,6 +260,8 @@ class FakeSessionBackend:
             initial_cwd=self.shared_initial_cwd,
             handler=self._handle_eval,
             async_handler=self.async_handler,
+            snapshot_handler=self.snapshot_handler,
+            inspect_handler=self.inspect_handler,
         )
         self.sessions.append(session)
         return session

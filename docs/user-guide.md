@@ -1,65 +1,50 @@
 [English](user-guide.en.md)
 
-# matlab-shell (`msh`) 用户使用指南
+# matlab-shell (`msh`) 使用指南
 
-`matlab-shell`（命令简写 `msh`）是一个在终端中直接驱动本地 MATLAB 安装的交互式 CLI 工具，适用于 Windows Terminal、macOS Terminal 和 Linux Shell，无需启动完整的 MATLAB Desktop 图形界面即可进行日常计算、脚本运行与工作区调试。
+`matlab-shell`（命令简写 `msh`）让你直接在终端里运行 MATLAB 代码、浏览文件、查看变量和编辑文本，不用打开庞大的 MATLAB 桌面窗口。
 
 ---
 
-## 1. 环境要求与安装
+## 一、安装与验证
 
-### 环境要求
+### 1. 准备条件
 
-- 本地已安装并激活 **MATLAB R2024a 或更高版本**（已在 MATLAB R2026a 验证）。
-- 仅运行独立安装包时**无需预先安装 Python 或 `uv`**（预编译包内置 Python 3.12 运行时）。
-- 若使用源码或 `uv tool` / `pipx` 安装，需要 Python **3.12**（`>=3.12,<3.14`）。
+- 电脑上已安装并激活 **MATLAB R2023b 或更高版本**（已在 **Windows + R2026a** 完成实测；其余版本与 macOS / Linux 为实验性支持）。
+- 使用下方安装包或脚本时**无需单独安装 Python**；仅在通过 Python 工具链安装或从源码运行时需要 Python：**R2023b–R2024a** 最高支持 **3.11**，**R2024b–R2025b** 最高支持 **3.12**，**R2026a** 支持 **3.11–3.13**（全版本统一推荐 **3.11**）。
 
-### 预编译包覆盖平台
+### 2. 选择一种方式安装
 
-GitHub Releases 当前提供以下平台的开箱即用独立压缩包：
+- **包管理器（推荐）**：
+  - **Windows (Scoop)**：
+    ```powershell
+    scoop bucket add muzijin701 https://github.com/muzijin701/scoop-bucket
+    scoop install muzijin701/matlab-shell
+    ```
+  - **macOS / Linux (Homebrew)**：
+    ```sh
+    brew tap muzijin701/tap
+    brew install matlab-shell
+    ```
+- **一键安装脚本**（自动下载并校验文件指纹）：
+  - **Windows (PowerShell)**：
+    ```powershell
+    irm https://raw.githubusercontent.com/muzijin701/matlab-shell/main/install.ps1 | iex
+    ```
+  - **macOS / Linux**：
+    ```sh
+    curl -fsSL https://raw.githubusercontent.com/muzijin701/matlab-shell/main/install.sh | sh
+    ```
+  > 若通过环境变量 `MATLAB_SHELL_INSTALL_DIR` 自定义安装目录，该目录必须为空或仅含旧版 `matlab-shell` 文件，否则脚本会拒绝覆盖以防误删其他文件。
+- **手动下载解压**：从 [Releases](https://github.com/muzijin701/matlab-shell/releases) 下载对应平台压缩包（提供 `windows-x86_64`、`linux-x86_64`、`macos-arm64`），解压后把目录加入 `PATH`。
+- **Python 工具链**（适合其他架构或开发者）：
+  ```powershell
+  uv tool install --python 3.11 git+https://github.com/muzijin701/matlab-shell.git
+  # 或
+  pipx install --python 3.11 git+https://github.com/muzijin701/matlab-shell.git
+  ```
 
-- `windows-x86_64`（`.zip`）
-- `linux-x86_64`（`.tar.gz`）
-- `macos-arm64`（Apple Silicon，`.tar.gz`）
-
-其他架构（如 Intel macOS `x86_64` 或 Linux `arm64`）请通过第 4 种方式（`uv tool` / `pipx` + Python 3.12）安装。
-
-### 安装方式
-
-1. **包管理器（推荐）**：
-   - Windows (Scoop)：
-     ```powershell
-     scoop bucket add muzijin701 https://github.com/muzijin701/scoop-bucket
-     scoop install muzijin701/matlab-shell
-     ```
-   - macOS / Linux (Homebrew)：
-     ```sh
-     brew tap muzijin701/tap
-     brew install matlab-shell
-     ```
-
-2. **一键安装脚本**（自动校验 Release `SHA256SUMS.txt`）：
-   - Windows (PowerShell)：
-     ```powershell
-     irm https://raw.githubusercontent.com/muzijin701/matlab-shell/main/install.ps1 | iex
-     ```
-   - macOS / Linux：
-     ```sh
-     curl -fsSL https://raw.githubusercontent.com/muzijin701/matlab-shell/main/install.sh | sh
-     ```
-
-   > **自定义安装目录安全提示**：默认安装到独立子目录（Windows 为 `%LOCALAPPDATA%\matlab-shell\bin`，Unix 为 `~/.local/share/matlab-shell/bin`）。若通过 `MATLAB_SHELL_INSTALL_DIR` 指定目录，该目录必须是空目录或仅含旧版 `matlab-shell` 文件；如包含其他无关文件，安装脚本会拒绝覆盖并报错退出，避免误删。
-
-3. **GitHub Releases 手动解压**：从 [Releases](https://github.com/muzijin701/matlab-shell/releases) 下载对应压缩包并解压，将目录加入 `PATH`。
-
-4. **Python 工具链**：
-   ```powershell
-   uv tool install --python 3.12 git+https://github.com/muzijin701/matlab-shell.git
-   # 或
-   pipx install --python 3.12 git+https://github.com/muzijin701/matlab-shell.git
-   ```
-
-验证安装：
+### 3. 验证安装
 
 ```powershell
 msh --version
@@ -67,88 +52,73 @@ msh --version
 
 ---
 
-## 2. 启动模式与常用命令
+## 二、打开界面并上手使用
 
-| 场景 | 命令示例 | 说明 |
-|---|---|---|
-| 进入交互模式 | `msh` | 启动一个 **Managed Session** 并自动切换到当前终端目录 |
-| 执行脚本（单次执行） | `msh demo.m` | 运行脚本后自动退出；输出写入 `stdout`，启动提示/错误写入 `stderr` |
-| 执行单行表达式（单次执行） | `msh -c "disp(1 + 1)"` | 适合脚本自动化、管道重定向（如 `msh -c "disp(pi)" > out.txt`） |
-| 执行后继续交互 | `msh -i demo.m` 或 `msh -i -c "x = 1;"` | 执行完毕后保留 **Workspace** 并进入 `>>` 提示符 |
-| 接入已打开的 MATLAB | `msh --attach` / `msh --attach MySession` | 连接外部 **Shared Session**，退出时仅断开不关闭 MATLAB |
-| 临时指定 MATLAB 路径 | `msh --matlab-root "C:\Program Files\MATLAB\R2026a"` | 覆盖自动发现与环境变量 |
-| 控制原生 Figure 窗口 | `msh --no-figure` / `msh --figure` | 禁用或强制开启原生图形窗口（可覆盖 `config.toml`） |
+直接在终端运行 `msh`（或 `matlab-shell`）即可进入交互界面：左侧是**文件列表**和**工作区变量**，右侧是**命令区**（窗口较窄时，点击左侧顶部的 `Files` / `Workspace` 标签即可切换）。鼠标点哪个区域，就可以直接操作哪个区域。
 
-> 提示：`msh` 与 `matlab-shell` 为等价命令入口。
+### 1. 浏览与切换目录
 
----
+- 双击文件夹切换当前工作目录。点击文件夹旁的箭头展开或收起子目录。
+- 在右侧 `>>` 输入 `cd 路径` 同样会自动同步左侧文件列表。
 
-## 3. 交互模式功能详解
+### 2. 查看工作区变量
 
-### 多行自动续行
+- 左侧工作区按**变量名 / 尺寸与类型 / 简短预览**整齐展示当前变量。
+- 双击变量会在命令区打印其完整内容，并保留 `ans`。
 
-在 `>>` 提示符输入代码并按 `Enter` 时，若检测到语句尚未闭合，会自动换行并切换为 `... ` 续行提示符：
+### 3. 查看与编辑文件
 
-- 未闭合的括号：`(...)`、`[...]`、`{...}`
-- 行尾续行符：`...`（含后方行内注释 `... % note`）
-- 未配对的代码块：`if`、`for`、`parfor`、`while`、`switch`、`try`、`function`、`classdef`、`spmd`（以及 `classdef` 内的 `properties`/`methods`/`events`/`enumeration`）缺少对应的 `end`
+- 双击任意纯文本文件（或在命令区输入 `.open 文件路径`），会在命令区上方打开**内置编辑器**（支持打开已存在且不超过 2 MB 的纯文本文件，128 KB 以内启用深/浅双主题高对比度语法高亮，更大文件自动切换纯文本保持流畅；不支持二进制文件；UTF-16 文件需带有 BOM 才可保证准确识别）。
+- 需要新建文件时，可直接用 `!` 调用系统命令（例如 `!touch demo.m` 或 `!type nul > demo.m`）后再 `.open` 打开。
+- 运行 `.m` 脚本不需要额外快捷键，直接在命令区输入脚本名（如 `demo`）或 `run('demo.m')` 即可。
 
-如需手动强制换行，可按 `Alt+Enter`。
+**编辑区常用按键与工具栏**（支持 `micro` 风格单文件快捷键，仅在编辑区生效）：
 
-### 分层 Tab 补全
-
-按 `Tab` 键时，补全器在本地零延迟计算候选结果（不会阻塞 MATLAB 计算）：
-
-1. **Meta-Command 层**：行首输入 `.`（如 `.s` + `Tab` → `.sessions`）。
-2. **路径补全层**：处于单引号/双引号字符串内（如 `run('sub/`）或 `!` Shell 命令后，实时基于当前 **Session** 工作目录补全子目录与文件。
-3. **代码符号层**：依次补全当前 **Workspace** 变量、当前 **Session** 目录下的 `.m` 脚本文件名以及常用 MATLAB 关键字。
-
-在交互模式中执行 `cd` 切换目录后，Tab 补全与 `.info` 会自动同步到新的 **Session** 工作目录。
-
-### Meta-Command 与 Intercepted Command
-
-`matlab-shell` 将本地控制命令分为两类，其余全部 MATLAB 语句（如 `clear`、`whos`、`cd`、`plot`）均原样透传给 **Session**：
-
-1. **Meta-Command（`.` 前缀控制命令）**
-
-| 命令 | 说明 |
+| 操作 | 按键 / 方式 |
 |---|---|
-| `.help` | 显示内置控制命令与快捷键帮助 |
-| `.sessions` | 列出当前可接入的 **Shared Session**（标记当前活跃会话） |
-| `.attach [name]` | 切换到指定 **Shared Session**；不带名称且存在多个会话时弹出编号选择 |
-| `.vars` | 查看当前 **Workspace** 变量摘要（等价于 `whos`） |
-| `.clear` | 清空当前终端可视屏幕与滚动缓冲区（不动外部 MATLAB Desktop） |
-| `.info` | 显示绑定的 MATLAB 根目录、版本、发现来源、Session 类型及实时 `Session CWD` |
-| `.exit` | 退出 `matlab-shell`（若为 **Shared Session** 则仅断开连接） |
+| 保存文件（保留原编码、BOM 与换行） | 点击工具栏 `Save`、按 `Ctrl+S` 或输入 `.save` |
+| 关闭编辑器（有 `●` 未保存标记时会提示确认） | 点击 `Close`、按 `Ctrl+Q` / `Ctrl+W` 或输入 `.close` |
+| 撤销 / 重做 | 点击 `Edit ▾` 中的 `Undo` / `Redo`，或按 `Ctrl+Z` / `Ctrl+Y` |
+| 复制 / 剪切 / 粘贴 / 全选 | 点击 `Edit ▾` 中的对应动作，或按 `Ctrl+C` / `Ctrl+X` / `Ctrl+V` / `Ctrl+A` |
+| 整行剪切 / 复制当前行或选区 | 按 `Ctrl+K` 剪切整行；按 `Ctrl+D` 或点击 `Duplicate` 复制当前行/选区 |
+| 上下移动行 / 切换注释 | 按 `Alt+↑` / `Alt+↓` 上下移动行；按 `Alt+/` 或点击 `Comment` 切换行注释 |
+| 页内查找与跳转 match | 点击 `Find` 或按 `Ctrl+F` 搜索，`Next`/`Prev` 或关闭查找条后按 `Ctrl+N`/`Ctrl+P` 跳转；`Esc` 关闭查找条 |
+| 跳转到指定行号 | 点击 `Edit ▾` 中的 `Go to line` 或按 `Ctrl+L`，输入行号回车 |
+| 选区、文件首尾与缩进 | 鼠标拖选、`Shift+方向键` 或 `Ctrl+Shift+←/→`；`Ctrl+Home`/`Ctrl+End` 跳首尾；`Tab`/`Shift+Tab` 缩进 |
+| 回到命令行 | 点击命令区，或按 `Esc`（有选区或菜单打开时先关闭） |
 
-2. **Intercepted Command（本地拦截的独立 MATLAB 命令）**
+编辑器打开时，命令区通常占 8–16 行，输出在区内滚动。终端太矮时可点击 `Command` / `Editor` 切换。
 
-在交互提示符下**单独输入**以下三个命令（可带末尾分号 `;`）时，由 `matlab-shell` 在终端侧直接处理，不会导致误关闭桌面或静默无效：
+### 4. 命令区常用技巧
 
-- `clc` / `clc;`：清空当前终端可视屏幕与滚动缓冲区（与 `.clear` 一致；在 **Shared Session** 下不会清空外部 MATLAB Desktop 窗口）。
-- `exit` / `quit`（含带分号形式）：安全退出终端，或在 **Shared Session** 下仅断开连接而不关闭外部 MATLAB。
-
-> 注意：包含多条语句的复合行（如 `x = 1; clc`）或 `.m` 脚本文件内部的 `clc` 仍会原样发往 MATLAB；在无桌面 Engine 下，脚本内的 `clc` 为空操作。
-
-### Shell 命令、历史记录与快捷键
-
-- **Shell 透传**：以 `!` 开头的行（如 `!git status`、`!dir`）直接透传给 MATLAB 执行并实时回显输出。
-- **跨会话历史**：自动保存为纯文本文件，支持 `↑`/`↓` 与 `Ctrl+R` 增量搜索：
-  - Windows：`%LOCALAPPDATA%\matlab-shell\history.txt`
-  - macOS：`~/Library/Application Support/matlab-shell/history.txt`
-  - Linux：`${XDG_DATA_HOME:-~/.local/share}/matlab-shell/history.txt`
-- **中断与退出**：
-  - 空闲时按 `Ctrl+C`：清空/取消当前输入行，不退出。
-  - MATLAB 计算中按 `Ctrl+C`：向引擎发送异步取消请求。
-  - 空行按 `Ctrl+D`：退出（或断开 **Shared Session**）。
+- **自动续行**：括号未闭合、行尾有 `...` 或 `if`/`for`/`function` 等未写 `end` 时按 `Enter` 自动换行续写（输入行自动显示 `... `，提交后保持干净对齐便于复制）；需要手动换行按 `Alt+Enter`。
+- **Tab 补全**：按 `Tab` 自动补全点号命令、引号内或 `.open` 后的路径、`!` 后的文件路径、工作区变量、当前目录 `.m` 文件和常用关键字。
+- **翻看历史**：用鼠标滚轮或 `PageUp` / `PageDown` 翻看历史输出；按 `↑`/`↓` 或 `Ctrl+R` 查找以前输入过的命令。
+- **系统命令、清屏、中断与外观**。行首加 `!` 执行系统命令，输入 `clc` 清屏。命令区的 `Ctrl+C` 清空输入或中断计算，运行时也可点击状态栏 `Interrupt`。点击状态栏右侧 `Auto` / `Light` / `Dark` 可即时切换深浅外观。输入 `exit`、`quit` 或在空白命令输入时按 `Ctrl+D` 退出。
 
 ---
 
-## 4. 连接已打开的 MATLAB（Shared Session）
+## 三、常用启动命令
 
-当你需要把计算结果保留在桌面 MATLAB 窗口，或借用已打开的 MATLAB 进程免去冷启动耗时，可使用 **Shared Session**：
+| 想做什么 | 命令示例 | 说明 |
+|---|---|---|
+| 打开交互界面 | `msh` | 启动 MATLAB 并自动切换到当前终端目录 |
+| 直接运行脚本后退出 | `msh demo.m` | 结果输出到标准输出，适合脚本或重定向 |
+| 运行单条语句后退出 | `msh -c "disp(1 + 1)"` | 适合自动化任务与管道（如 `> out.txt`） |
+| 跑完脚本再进入界面 | `msh -i demo.m` | 保留运行后的变量，继续在界面里交互查看 |
+| 连接已打开的 MATLAB | `msh --attach` | 免等待冷启动，直接连入桌面 MATLAB |
+| 临时指定 MATLAB 路径 | `msh --matlab-root "C:\Program Files\MATLAB\R2026a"` | 临时覆盖默认自动查找路径 |
+| 开关原生绘图窗口 | `msh --no-figure` / `msh --figure` | 禁止或强制开启 MATLAB Figure 弹窗 |
 
-1. 在桌面 MATLAB 的 Command Window 中执行一次共享命令（也可指定名称）：
+> 提示：交互界面只能在真实终端窗口中打开；在自动化脚本或管道等无交互环境下，请使用 `msh demo.m` 或 `msh -c "..."`。
+
+---
+
+## 四、连接已经打开的 MATLAB
+
+如果你想保留桌面 MATLAB 里已有的数据，或省去重新启动 MATLAB 的时间：
+
+1. 在已打开的 MATLAB 命令行窗口中执行一次共享命令（也可起个名字）：
    ```matlab
    matlab.engine.shareEngine
    % 或指定名称：
@@ -156,67 +126,67 @@ msh --version
    ```
 2. 在终端接入：
    ```powershell
-   msh --attach                 # 仅一个会话时直连；多个时弹出编号列表选择
-   msh --attach MySession       # 按名称直接接入
-   msh --attach MySession --cd  # 接入后把 MATLAB 工作目录同步到当前终端目录
+   msh --attach                 # 只有 1 个时直接连接；多个时弹窗编号选择（Ctrl+C 可取消）
+   msh --attach MySession       # 按名称连接
+   msh --attach MySession --cd  # 连接并把 MATLAB 目录同步到当前终端目录
    ```
-3. 默认情况下，`--attach` 与 REPL 内的 `.attach` **不会改动外部 MATLAB 原有的工作目录**（除非显式传入 `--cd`）。
-4. 退出或执行 `.exit` / `exit` / `Ctrl+D` 时，终端仅安全断开，外部 MATLAB Desktop 保持运行。
+3. 连接后，两边共享同一个工作区和工作目录（目录或变量在桌面变动后约 1 秒内会自动刷新到面板）；在终端输入 `clc` 也会同步清空桌面 MATLAB 的命令窗口。退出 `msh` 时只会安全断开，不会关闭外部 MATLAB。
 
 ---
 
-## 5. 可选配置与 MATLAB 发现机制
+## 五、常用点号命令
 
-### `config.toml` 配置
+在 `>>` 提示符下输入以 `.` 开头的控制命令，用来管理当前界面与会话：
 
-零配置即可开箱使用。如需保存个人默认选项，可在以下路径创建 `config.toml`：
+| 命令 | 作用 |
+|---|---|
+| `.help` | 查看命令与操作提示 |
+| `.open <路径>` | 在编辑器打开已有的纯文本文件 |
+| `.save` | 保存当前正在编辑的文件 |
+| `.close` | 关闭当前编辑器（有未保存改动会提示确认） |
+| `.vars` | 在命令区打印当前工作区变量清单 |
+| `.sessions` | 列出当前可连接的共享 MATLAB 会话 |
+| `.attach [名称]` | 切换到指定的共享 MATLAB 会话 |
+| `.info` | 显示当前连接的 MATLAB 路径、版本和工作目录 |
+| `.exit` | 退出界面（若为共享会话则仅断开连接） |
 
-- Windows：`%APPDATA%\matlab-shell\config.toml`
-- macOS：`~/Library/Application Support/matlab-shell/config.toml`
-- Linux：`${XDG_CONFIG_HOME:-~/.config}/matlab-shell/config.toml`
+---
 
-支持字段（全部可选）：
+## 六、可选配置（一般无需设置）
+
+开箱即用。如果想保存固定偏好，可在下列路径新建 `config.toml`：
+
+- **Windows**：`%APPDATA%\matlab-shell\config.toml`
+- **macOS**：`~/Library/Application Support/matlab-shell/config.toml`
+- **Linux**：`${XDG_CONFIG_HOME:-~/.config}/matlab-shell/config.toml`
+
+可用配置项（全部可选）：
 
 ```toml
-# 显式指定 MATLAB 安装根目录
+# 固定使用的 MATLAB 安装目录
 matlab_root = "C:\\Program Files\\MATLAB\\R2026a"
 
-# 终端行编辑键位模式："emacs"（默认）或 "vi"
+# 命令区编辑键位："emacs"（默认）或 "vi"（不影响编辑器面板）
 editing_mode = "emacs"
 
-# 是否默认禁用原生 Figure 窗口（可在命令行用 --figure 临时覆盖）
+# 是否默认屏蔽原生 Figure 绘图窗口（可用 --figure 临时开启）
 no_figure = false
+
+# 外观主题："system"（跟随系统，默认）、"light"（浅色）或 "dark"（深色）
+theme = "system"
 ```
 
-### MATLAB 安装发现优先级
-
-`matlab-shell` 按以下 5 级顺序定位 **MATLAB R2024a+** 安装目录（若显式指定的路径无效或版本过旧，会直接报错而不会静默回退）：
-
-1. 命令行参数 `--matlab-root <path>`
-2. 环境变量 `MATLAB_SHELL_ROOT` → `MATLAB_ROOT`
-3. 配置文件 `config.toml` 中的 `matlab_root`
-4. `PATH` 中的 `matlab` 可执行文件反推根目录
-5. 操作系统默认安装目录与 Windows 注册表（多个有效版本时自动选择最新版本）
+查找本机 MATLAB 的顺序为：`--matlab-root` 参数 > `MATLAB_SHELL_ROOT` / `MATLAB_ROOT` 环境变量 > `config.toml` > `PATH` > 系统默认安装目录 / Windows 注册表（自动选最新可用版本）。
 
 ---
 
-## 6. 已知限制与常见问题排查
+## 七、常见问题
 
-### Q1：为什么脚本或命令里的 `input()` 与 `keyboard` 不能交互？
-
-`matlab-shell` 通过官方无桌面 MATLAB Engine API 运行（见 [ADR-0001](adr/0001-use-matlab-engine-api.md)），底层进程没有交互式标准输入流（stdin）：
-- `keyboard`：直接输入时会被提前拦截并报错（避免阻塞终端）。建议改用日志输出（`disp` / `fprintf`）或直接在 **Managed/Shared Session** 中交互调试变量。
-- `input()`：调用时会返回明确提示。建议把交互参数改为函数入参或提前在 **Workspace** 赋值变量。
-
-### Q2：提示找不到 MATLAB 或版本不支持怎么办？
-
-- 确认安装的是 **MATLAB R2024a 或更高版本**。
-- 如果 MATLAB 安装在非默认路径（例如自定义盘符或 Scoop/Winget 目录）且不在 `PATH` 中，请通过 `--matlab-root`、`MATLAB_SHELL_ROOT` 或 `config.toml` 指定包含 `bin/<arch>` 与 `extern/engines/python` 的根目录。
-
-### Q3：如果脚本中有 `clc`，为什么没有清屏？
-
-在交互提示符下单独输入 `clc` 会由终端直接清屏；但写在 `.m` 脚本内部或复合语句（如 `a = 1; clc`）里的 `clc` 会原样交给无桌面 MATLAB 引擎执行，而无桌面引擎下 `clc` 本身不会向 `stdout` 输出任何终端控制序列（详见 [ADR-0003](adr/0003-intercept-minimal-terminal-commands.md)）。
-
-### Q4：不想要大量 `plot()` 弹窗怎么办？
-
-可在启动时传入 `--no-figure`，或在 `config.toml` 中设置 `no_figure = true`；之后若某次需要临时看图，可使用 `msh --figure` 覆盖。
+- **提示找不到 MATLAB 或版本不支持怎么办？**
+  请确认已安装 **MATLAB R2023b 或更新版本**。若安装目录不在默认位置且未加入 `PATH`，可通过 `--matlab-root`、`MATLAB_SHELL_ROOT` 或 `config.toml` 指定 MATLAB 根目录。
+- **为什么 `input()` 和 `keyboard` 不能在终端里交互输入？**
+  受底层无桌面引擎限制，无法从终端读取标准输入。调试代码请改用 `disp`/`fprintf` 或直接在工作区与命令区查看变量；需要输入参数时请改写成函数参数或提前在工作区赋值。
+- **为什么 `.m` 脚本里的 `clc` 或桌面端的 `clc` 没有清空 `msh`？**
+  只有直接在 `msh` 的 `>>` 提示符单独输入 `clc` 才会清空当前命令区（并在共享会话下同步清空桌面 MATLAB）；脚本内部的 `clc` 以及桌面端主动执行的 `clc` 不会触发终端清屏。
+- **不想运行画图脚本时不停弹出 Figure 窗口怎么办？**
+  启动时加上 `--no-figure`，或在 `config.toml` 里设置 `no_figure = true`；临时需要看图时再传 `--figure` 覆盖即可。
