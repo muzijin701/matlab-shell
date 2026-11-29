@@ -420,7 +420,10 @@ def test_editor_cua_editing_save_find_and_unsaved_confirm(tmp_path: Path) -> Non
                 terminal.send_text('.open "memo.txt"\r')
                 wait_until(lambda: panels._editor_path == target)
                 terminal.send_text("FINAL ")
-                wait_until(lambda: panels.is_editor_dirty)
+                wait_until(
+                    lambda: panels.is_editor_dirty
+                    and rendered_label(panels, " ● Save ") is not None
+                )
                 terminal.send_text("\x1b")  # Esc back to Command Area
                 wait_until(lambda: panels.app.layout.has_focus(panels.command.buffer))
                 terminal.send_text('.open "./memo.txt"\r')
@@ -526,7 +529,13 @@ def test_command_history_output_scroll_and_resizing(tmp_path: Path) -> None:
                 wait_until(lambda: panels.app.layout.has_focus(panels.command.buffer))
                 terminal.send_text("disp(12345)\r")
                 window = panels._transcript_window
-                wait_until(lambda: window.render_info is not None and window.vertical_scroll > 20)
+                wait_until(
+                    lambda: panels._awaiting
+                    and "Output line 99" in panels.transcript_buffer.text
+                    and window.render_info is not None
+                    and window.vertical_scroll > 20
+                    and rendered_label(panels, "Output line 99") is not None
+                )
                 bottom = window.vertical_scroll
                 terminal.send_text("\x1b[5~")
                 wait_until(lambda: window.vertical_scroll < bottom)
@@ -864,7 +873,10 @@ def test_command_multiline_prefix_and_micro_editor_shortcuts(tmp_path: Path) -> 
                 terminal.send_text("\x1b[1;6C")  # Ctrl+Shift+Right
                 wait_until(lambda: panels.editor.buffer.selection_state is not None)
                 terminal.send_text("\x04")  # Duplicate selected "alpha"
-                wait_until(lambda: panels.editor.text.startswith("alphaalpha\n"))
+                wait_until(
+                    lambda: panels.editor.text.startswith("alphaalpha\n")
+                    and rendered_label(panels, " ● Save ") is not None
+                )
 
                 # Non-overlapping Edit menu triggers Comment; Ctrl+Z undoes; Ctrl+Q closes cleanly.
                 click_label(panels, terminal, " Edit ▾ ")
