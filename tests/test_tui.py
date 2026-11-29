@@ -1258,8 +1258,10 @@ def test_editor_selection_replace_navigation_redo_backspace_and_move_bounds(
                 )
                 wait_until(lambda: panels.editor.buffer.selection_state is not None)
                 terminal.send_text("\x1b\x1b[B")  # Alt+Down
-                wait_until(lambda: panels.editor.text == "first\nthird\nsecond")
-                assert panels.editor.buffer.selection_state is not None
+                wait_until(
+                    lambda: panels.editor.text == "first\nthird\nsecond"
+                    and panels.editor.buffer.selection_state is not None
+                )
                 terminal.send_text("\x13")  # Save so switching files needs no prompt
                 wait_until(lambda: not panels.is_editor_dirty)
 

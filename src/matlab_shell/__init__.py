@@ -1,6 +1,6 @@
 """Interactive terminal MATLAB CLI."""
 
-__version__ = "0.2.0"
+__version__ = "0.2.1"
 
 from matlab_shell.cli import main
 
