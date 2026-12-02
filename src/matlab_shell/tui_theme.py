@@ -1,19 +1,19 @@
-"""Dual purple modern flat themes, OS appearance detection, and persistence."""
+"""Dual purple modern flat themes and OS appearance detection."""
 
 from __future__ import annotations
 
-import json
+import logging
 import os
 import subprocess
 import sys
-import tempfile
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass
-from pathlib import Path
 from typing import Literal
 
 from prompt_toolkit.output.color_depth import ColorDepth
 from prompt_toolkit.styles import Style
+
+logger = logging.getLogger(__name__)
 
 ThemeMode = Literal["system", "light", "dark"]
 THEME_MODES: tuple[ThemeMode, ...] = ("system", "light", "dark")
@@ -100,7 +100,8 @@ def system_dark() -> bool:
             "dark",
             "prefer-dark",
         }
-    except (OSError, subprocess.SubprocessError):
+    except (OSError, subprocess.SubprocessError) as exc:
+        logger.warning("Failed to detect OS appearance mode: %s", exc)
         return sys.platform == "win32"
 
 
@@ -116,43 +117,6 @@ def next_theme_mode(mode: ThemeMode) -> ThemeMode:
 def theme_mode_label(mode: ThemeMode) -> str:
     """Return the compact user-facing label for the status bar toggle."""
     return {"system": "Auto", "light": "Light", "dark": "Dark"}[mode]
-
-
-def load_appearance_mode(path: Path) -> ThemeMode | None:
-    """Read persisted UI appearance preference from `appearance.json`."""
-    try:
-        data = json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, ValueError):
-        return None
-    if not isinstance(data, dict):
-        return None
-    mode = data.get("theme")
-    if mode in THEME_MODES:
-        return mode  # type: ignore[return-value]
-    return None
-
-
-def save_appearance_mode(path: Path, mode: ThemeMode) -> None:
-    """Atomically write the selected appearance preference to `appearance.json`."""
-    if mode not in THEME_MODES:
-        raise ValueError(f"Unknown appearance mode: {mode}")
-    path.parent.mkdir(parents=True, exist_ok=True)
-    temp_path: Path | None = None
-    try:
-        with tempfile.NamedTemporaryFile(
-            mode="w",
-            encoding="utf-8",
-            dir=path.parent,
-            delete=False,
-        ) as file:
-            temp_path = Path(file.name)
-            json.dump({"theme": mode}, file)
-            file.write("\n")
-            file.flush()
-        os.replace(temp_path, path)
-    finally:
-        if temp_path is not None:
-            temp_path.unlink(missing_ok=True)
 
 
 def resolve_is_dark(

@@ -4,7 +4,7 @@ status: accepted
 
 # Dynamically Load Local MATLAB Engine and Distribute Standalone CLI Binaries on Python 3.11
 
-Instead of pinning a release-specific `matlabengine` package in `pyproject.toml` or bundling MATLAB binaries, `matlab-shell` discovers the user's local MATLAB installation at startup and dynamically loads its bundled Python engine bindings, targeting **MATLAB R2023b+** on a unified **Python 3.11** standalone runtime (`requires-python = ">=3.11,<3.14"`). This allows shipping self-contained CLI executables in GitHub Releases alongside one-line install scripts, Python package installs (`uv` / `pipx` / `pip`), and package managers (Scoop, Homebrew).
+Instead of pinning a release-specific `matlabengine` package in `pyproject.toml` or bundling MATLAB binaries, `matlab-shell` discovers the user's local MATLAB installation at startup and dynamically loads its bundled Python engine bindings, targeting **MATLAB R2023b+** on a unified **Python 3.11** standalone runtime (`requires-python = ">=3.11,<3.14"`). This allows shipping self-contained executables in GitHub Releases alongside one-line install scripts, package managers (Scoop, Homebrew), and source development (`uv run`). ([ADR-0006](0006-tui-only-and-standalone-distribution.md) later dropped `uv tool` / `pipx` / `pip` global distribution.)
 
 ## Considered Options
 
@@ -19,4 +19,4 @@ Instead of pinning a release-specific `matlabengine` package in `pyproject.toml`
 - MathWorks' R2023b through R2025b Engine package sources locate the native Engine under `<matlabroot>/extern/engines/python/dist/matlab/engine/<arch>`. MathWorks documents directly importing the preinstalled package from `dist` starting in R2026a. The project keeps its direct loader. [R2023b Engine package](https://pypi.org/project/matlabengine/23.2.3/#files) · [R2025b Engine package](https://pypi.org/project/matlabengine/25.2.2/#files) · [Engine installation documentation](https://www.mathworks.com/help/matlab/matlab_external/install-the-matlab-engine-for-python.html)
 - End-to-end execution has been verified on **Windows + MATLAB R2026a**. Direct loading on **R2023b–R2025b** and on **Linux / macOS** remains experimental. Older-release smoke tests are optional for the next release.
 - Python 3.11 reaches end-of-life in **October 2027**, after which standalone release builds should migrate to Python 3.12+ (raising the standalone MATLAB floor to R2024b+ unless dual builds are introduced).
-- Startup resolves the MATLAB root deterministically (`--matlab-root` → `MATLAB_SHELL_ROOT` / `MATLAB_ROOT` → `config.toml` → `PATH` → OS default paths / Windows registry) before importing `matlab.engine`.
+- Startup resolves the MATLAB root deterministically (`--matlab-root` → `MATLAB_SHELL_ROOT` / `MATLAB_ROOT` → `config.json` `matlab.root` per [ADR-0007](0007-two-tier-data-dir-single-config-and-file-logging.md) → `PATH` → OS default paths / Windows registry) before importing `matlab.engine`.

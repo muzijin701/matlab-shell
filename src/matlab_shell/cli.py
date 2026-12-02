@@ -1,46 +1,36 @@
-"""Command-line interface entrypoint for matlab-shell / msh."""
+"""Command-line launch entrypoint for the TUI-only matlab-shell / msh application."""
 
 from __future__ import annotations
 
 import argparse
+import logging
 import os
 import sys
 from collections.abc import Callable, Mapping, Sequence
 from pathlib import Path
-from typing import TextIO
+from typing import Any, TextIO
 
 from matlab_shell import __version__
 from matlab_shell.backend import RealSessionBackend, SessionBackend
-from matlab_shell.config import load_config
+from matlab_shell.config import AppConfig, ConfigStore
 from matlab_shell.discovery import discover_matlab
 from matlab_shell.errors import MatlabShellError
-from matlab_shell.paths import get_appearance_path, get_history_path
-from matlab_shell.repl import PromptDriver, run_repl
-from matlab_shell.runner import run_oneshot
+from matlab_shell.logs import (
+    SafeRotatingFileHandler,
+    close_logging,
+    configure_logging,
+    resolve_log_level,
+)
+from matlab_shell.paths import DataLocation, resolve_data_dir
+
+logger = logging.getLogger(__name__)
 
 
 def build_parser() -> argparse.ArgumentParser:
-    """Construct the CLI argument parser."""
+    """Construct the TUI launch argument parser."""
     parser = argparse.ArgumentParser(
         prog="matlab-shell",
-        description="Interactive terminal MATLAB CLI",
-    )
-    parser.add_argument(
-        "script",
-        nargs="?",
-        help="Path to a .m script file for One-Shot Execution",
-    )
-    parser.add_argument(
-        "-c",
-        "--command",
-        dest="command",
-        help="Evaluate a single MATLAB expression or statement and exit",
-    )
-    parser.add_argument(
-        "-i",
-        "--interactive",
-        action="store_true",
-        help="Enter interactive terminal workspace after running a script or command",
+        description="Interactive terminal MATLAB workspace (TUI)",
     )
     parser.add_argument(
         "--attach",
@@ -75,6 +65,33 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def _default_run_tui(
+    *,
+    backend: SessionBackend,
+    installation: Any,
+    cwd: Path,
+    data_location: DataLocation,
+    config_store: ConfigStore,
+    config: AppConfig,
+    no_figure: bool,
+    attach_name: str | None,
+    sync_cwd_on_attach: bool,
+) -> int:
+    from matlab_shell.tui import run_tui
+
+    return run_tui(
+        backend=backend,
+        installation=installation,
+        cwd=cwd,
+        data_location=data_location,
+        config_store=config_store,
+        config=config,
+        no_figure=no_figure,
+        attach_name=attach_name,
+        sync_cwd_on_attach=sync_cwd_on_attach,
+    )
+
+
 def run_cli(
     argv: Sequence[str] | None = None,
     *,
@@ -86,12 +103,11 @@ def run_cli(
     which: Callable[[str], str | None] | None = None,
     default_candidates: Sequence[Path] | None = None,
     registry_candidates: Sequence[Path] | None = None,
-    prompt_driver: PromptDriver | None = None,
-    history_path: Path | None = None,
-    config_path: Path | None = None,
-    clear_screen: Callable[[], None] | None = None,
+    data_location: DataLocation | None = None,
+    is_tty: Callable[[], bool] | None = None,
+    tui_runner: Callable[..., int] | None = None,
 ) -> int:
-    """Parse CLI arguments, resolve config & MATLAB, and run REPL or One-Shot Execution."""
+    """Parse launch options, initialize Data Directory/config/logging, and start the TUI."""
     out = sys.stdout if stdout is None else stdout
     err = sys.stderr if stderr is None else stderr
     working_dir = Path.cwd() if cwd is None else cwd
@@ -100,102 +116,75 @@ def run_cli(
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
 
-    if args.command is not None and args.script is not None:
-        err.write("Error: Cannot specify both -c/--command and a script file.\n")
+    tty_check = (lambda: sys.stdin.isatty() and out.isatty()) if is_tty is None else is_tty
+    if not tty_check():
+        err.write(
+            "Error: matlab-shell requires an interactive terminal (TTY). "
+            "For non-interactive scripts or pipelines, use MATLAB's built-in `matlab -batch`.\n"
+        )
         err.flush()
-        return 2
+        return 1
 
-    script_path: Path | None = None
-    if args.script is not None:
-        candidate = Path(args.script)
-        script_path = candidate if candidate.is_absolute() else working_dir / candidate
-        if not script_path.exists():
-            err.write(f"Error: Script file not found: {script_path}\n")
-            err.flush()
-            return 2
-        if script_path.is_dir():
-            err.write(f"Error: Expected a .m script file, got directory: {script_path}\n")
-            err.flush()
-            return 2
-
-    interactive = (args.command is None and script_path is None) or args.interactive
+    log_handler: SafeRotatingFileHandler | None = None
+    location: DataLocation | None = None
     try:
-        if interactive and prompt_driver is None and (not sys.stdin.isatty() or not out.isatty()):
-            raise MatlabShellError(
-                "Interactive mode requires a terminal (TTY). "
-                "For non-interactive runs, use `msh <script.m>` or `msh -c <command>`."
-            )
-        config = load_config(config_path=config_path, env=env_map)
+        location = resolve_data_dir() if data_location is None else data_location
+        config_store = ConfigStore(location)
+        config = config_store.load_or_create()
+
+        log_level, level_warning = resolve_log_level(config.logging.level, env=env_map)
+        log_handler = configure_logging(location.app_log_path, level=log_level)
+        logger.info(
+            "Starting matlab-shell %s (data_dir=%s, source=%s, level=%s)",
+            __version__,
+            location.root,
+            location.source,
+            logging.getLevelName(log_level).lower(),
+        )
+        if level_warning is not None:
+            logger.warning("%s", level_warning)
+
         installation = discover_matlab(
             cli_root=args.matlab_root,
             env=env_map,
-            config_root=config.matlab_root,
+            config_root=config.effective_matlab_root,
             which=which,
             default_candidates=default_candidates,
             registry_candidates=registry_candidates,
         )
-        effective_no_figure = config.no_figure if args.figure is None else (not args.figure)
+        effective_no_figure = config.matlab.no_figure if args.figure is None else (not args.figure)
         active_backend = RealSessionBackend() if backend is None else backend
+        runner = _default_run_tui if tui_runner is None else tui_runner
 
-        if interactive:
-            resolved_history = (
-                get_history_path(env=env_map) if history_path is None else history_path
-            )
-            resolved_appearance = (
-                get_appearance_path(env=env_map)
-                if history_path is None
-                else history_path.parent / "appearance.json"
-            )
-            if prompt_driver is not None:
-                return run_repl(
-                    backend=active_backend,
-                    installation=installation,
-                    cwd=working_dir,
-                    stdout=out,
-                    stderr=err,
-                    history_path=resolved_history,
-                    prompt_driver=prompt_driver,
-                    initial_command=args.command,
-                    initial_script=script_path,
-                    no_figure=effective_no_figure,
-                    attach_name=args.attach,
-                    sync_cwd_on_attach=args.sync_cd,
-                    editing_mode=config.editing_mode,
-                    clear_screen=clear_screen,
-                )
-            from matlab_shell.tui import run_tui
-
-            return run_tui(
-                backend=active_backend,
-                installation=installation,
-                cwd=working_dir,
-                history_path=resolved_history,
-                initial_command=args.command,
-                initial_script=script_path,
-                no_figure=effective_no_figure,
-                attach_name=args.attach,
-                sync_cwd_on_attach=args.sync_cd,
-                editing_mode=config.editing_mode,
-                theme_mode=config.theme,
-                appearance_path=resolved_appearance,
-            )
-
-        return run_oneshot(
+        exit_code = runner(
             backend=active_backend,
             installation=installation,
             cwd=working_dir,
-            stdout=out,
-            stderr=err,
-            command=args.command,
-            script=script_path,
+            data_location=location,
+            config_store=config_store,
+            config=config,
             no_figure=effective_no_figure,
             attach_name=args.attach,
             sync_cwd_on_attach=args.sync_cd,
         )
+        logger.info("matlab-shell exiting with code %d", exit_code)
+        return exit_code
     except MatlabShellError as exc:
+        if log_handler is not None:
+            logger.error("Startup/session error: %s", exc)
         err.write(f"Error: {exc}\n")
         err.flush()
         return 1
+    except Exception as exc:
+        if log_handler is not None:
+            logger.exception("Unhandled error in matlab-shell")
+            err.write(f"Error: {exc} (see log: {location.app_log_path if location else 'logs/app.log'})\n")
+        else:
+            err.write(f"Error: {exc}\n")
+        err.flush()
+        return 1
+    finally:
+        close_logging(log_handler)
 
 
 def main() -> None:

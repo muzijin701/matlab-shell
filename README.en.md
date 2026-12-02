@@ -2,14 +2,14 @@
 
 # matlab-shell (`msh`)
 
-An interactive terminal MATLAB CLI built with `uv` and Python. Drive a local MATLAB installation directly from Windows Terminal, macOS Terminal, or Linux shells with an interactive `>>` prompt and One-Shot Execution—without launching the heavy MATLAB Desktop GUI.
+An interactive terminal MATLAB workspace (TUI) built with `uv` and Python. Drive a local MATLAB installation directly from Windows Terminal, macOS Terminal, or Linux shells with an interactive `>>` prompt—without launching the heavy MATLAB Desktop GUI.
 
 See the **[User Guide](docs/user-guide.en.md)** ([中文指南](docs/user-guide.md)) for full instructions and troubleshooting.
 
 ## Prerequisites
 
 - A local licensed **MATLAB R2023b or later** installation (currently verified on **Windows + MATLAB R2026a**; **R2023b–R2025b** and Linux / macOS are experimental based on the same engine layout and have not yet been tested on real installations)
-- For source / Python toolchain installs, match Python to your MATLAB release (`R2023b–R2024a`: up to **3.11**; `R2024b–R2025b`: up to **3.12**; `R2026a`: **3.11–3.13**; **3.11** recommended across all releases) with [`uv`](https://docs.astral.sh/uv/); standalone release archives bundle Python 3.11 so end users need no Python installation
+- For source development, match Python to your MATLAB release (`R2023b–R2024a`: up to **3.11**; `R2024b–R2025b`: up to **3.12**; `R2026a`: **3.11–3.13**; **3.11** recommended across all releases) with [`uv`](https://docs.astral.sh/uv/); standalone release archives bundle Python 3.11 so end users need no Python installation
 
 ## Installation
 
@@ -39,28 +39,24 @@ See the **[User Guide](docs/user-guide.en.md)** ([中文指南](docs/user-guide.
 
 ### 3. GitHub Releases Standalone Archive
 
-Download the archive for your OS/architecture from [Releases](https://github.com/muzijin701/matlab-shell/releases) (prebuilt binaries cover `windows-x86_64`, `linux-x86_64`, and `macos-arm64`; other architectures can install via `uv tool` / `pipx` below), extract it, and add the extracted folder to `PATH`.
+Download the archive for your OS/architecture from [Releases](https://github.com/muzijin701/matlab-shell/releases) (prebuilt binaries cover `windows-x86_64`, `linux-x86_64`, and `macos-arm64`; other architectures can run from source), extract it, and add the extracted folder to `PATH`.
 
-### 4. Python Package Managers
+### 4. Run from Source
 
 ```powershell
-uv tool install --python 3.11 git+https://github.com/muzijin701/matlab-shell.git
-# Or via pipx / pip
-pipx install --python 3.11 git+https://github.com/muzijin701/matlab-shell.git
+git clone https://github.com/muzijin701/matlab-shell.git
+cd matlab-shell
+uv sync
+uv run msh
 ```
+
+`msh` provides the interactive terminal UI only and requires a real terminal. For non-interactive scripts, use MATLAB's built-in `matlab -batch`.
 
 ## Usage
 
 ```powershell
 # Open the interactive terminal workspace (starts a Managed Session synced to CWD)
 msh
-
-# One-Shot Execution (pipe-safe stdout; diagnostics go to stderr)
-msh demo.m
-msh -c "disp(1 + 1)"
-
-# Run a script and stay in the interactive workspace with Variables preserved
-msh -i demo.m
 
 # Attach to an existing Shared Session (run `matlab.engine.shareEngine` in MATLAB first)
 msh --attach
@@ -77,21 +73,39 @@ msh --figure
 - **Built-in editor.** Double-click an existing text file (up to 2 MB) or use `.open` (supports unquoted path completion). A dedicated toolbar provides `Save`, `Find`, `Edit ▾`, and `Close` buttons alongside `micro`-style single-file shortcuts (`Ctrl+S`/`Q`/`W`/`Z`/`Y`/`X`/`C`/`V`/`A`/`F`/`N`/`P`/`K`/`D`/`L`, `Alt+Up`/`Down`, `Alt+/` comment toggle, `Ctrl+Home`/`End`). Dual Light/Dark MATLAB syntax highlighting covers `.m` files, Command Input, and submitted commands. Saving preserves encoding and line endings.
 - **Multiline Auto-Continuation**: Automatically switches to `... ` on unclosed brackets, trailing `...`, or unmatched block keywords (`if`, `for`, `while`, `switch`, `try`, `function`, `classdef`) missing `end`; press `Alt+Enter` for manual newlines.
 - **Tiered Tab Completion**: `.`-prefixed Meta-Commands, local paths inside quotes, after `.open`, or after `!`, and Workspace variables + local `.m` script names + common keywords, automatically following `cd` changes.
-- **Meta-Commands & Intercepted Commands**: `.help`, `.sessions`, `.attach [name]`, `.vars`, `.open <path>`, `.save`, `.close`, `.info`, `.exit`; standalone `clc` clears the local Command Area (and forwards `clc` to a Shared Session's MATLAB Desktop), while `exit` / `quit` exit or detach cleanly.
+- **Meta-Commands & Intercepted Commands**: `.help`, `.sessions`, `.attach [name]`, `.vars`, `.open <path>`, `.save`, `.close`, `.info` (includes Data Dir, Config, and Log paths), `.exit`; standalone `clc` clears the local Command Area (and forwards `clc` to a Shared Session's MATLAB Desktop), while `exit` / `quit` exit or detach cleanly.
 - **History, interruption, and theme toggle.** Press `Up` or `Ctrl+R` to recall commands across sessions. Click `Interrupt` or press `Ctrl+C` in the Command Area to interrupt a running evaluation. Press `Ctrl+D` at an empty prompt or enter `exit` to leave. Click `Auto` / `Light` / `Dark` on the status bar to switch appearance anytime.
 
-## Optional Configuration (`config.toml`)
+## Data Directory, Configuration & Logging
 
-Works with zero configuration. To persist defaults, create `config.toml` in your OS config directory (Windows: `%APPDATA%\matlab-shell\config.toml`; macOS: `~/Library/Application Support/matlab-shell/config.toml`; Linux: `~/.config/matlab-shell/config.toml`):
+`matlab-shell` separates its read-only **Program Directory** from user data and auto-creates `config.json` and Command History on first launch (`config.toml` and `appearance.json` are no longer used):
 
-```toml
-matlab_root = "C:\\Program Files\\MATLAB\\R2026a"
-editing_mode = "emacs" # or "vi"
-no_figure = false
-theme = "system" # "system" (auto-detect, default), "light", or "dark"
+- **Portable Mode (first priority)**: Standalone GitHub Releases archives ship an empty `data/` folder next to the executables for self-contained portable use (falling back to the home directory if `data/` is not writable; source checkouts can also opt into Portable Mode by creating `<repo_root>/data/`).
+- **Installed Mode**: Scoop, Homebrew, and one-line install scripts strip `data/` (installing binaries into `%LOCALAPPDATA%\Programs\matlab-shell` on Windows or `~/.local/share/matlab-shell` with symlinks in `~/.local/bin` on macOS / Linux) and store all user data in `~/.matlab-shell` (Windows: `%USERPROFILE%\.matlab-shell`).
+
+> [!NOTE]
+> Upgrading from `<= 0.2.1`: legacy `config.toml`, `appearance.json`, and old OS standard folders (`%APPDATA%\matlab-shell`, `%LOCALAPPDATA%\matlab-shell`, `~/Library/Application Support/matlab-shell`, `~/.config/matlab-shell`, `~/.local/share/matlab-shell`) are **not** migrated automatically. On Windows, if you previously ran the old `install.ps1`, manually remove the old `%LOCALAPPDATA%\matlab-shell\bin` entry from User `PATH` and delete the old folder so `msh` resolves to the new installation.
+
+Configuration example (all fields are optional; toggling the theme in the status bar saves `ui.theme` automatically):
+
+```json
+{
+  "version": 1,
+  "matlab": {
+    "root": "C:\\Program Files\\MATLAB\\R2026a",
+    "no_figure": false
+  },
+  "ui": {
+    "theme": "system",
+    "editing_mode": "emacs"
+  },
+  "logging": {
+    "level": "info"
+  }
+}
 ```
 
-Discovery precedence: `--matlab-root` > `MATLAB_SHELL_ROOT` / `MATLAB_ROOT` > `config.toml` > `PATH` > OS default install directories / Windows registry.
+MATLAB discovery order: `--matlab-root` > `MATLAB_SHELL_ROOT` / `MATLAB_ROOT` > `config.json` (`matlab.root`) > `PATH` > OS default install directories / Windows registry. Diagnostic logs are written strictly to `<Data Directory>/logs/app.log` (rotating at 1 MiB to a single `app.log.prev`, configurable via `logging.level` or `MATLAB_SHELL_LOG_LEVEL` as `debug`/`info`/`warning`/`error`), never to stdout/stderr, and never record MATLAB code, evaluation output, Workspace values, or Editor Pane contents.
 
 ## Development & Building
 

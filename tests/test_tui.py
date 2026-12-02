@@ -22,14 +22,16 @@ from prompt_toolkit.input import PipeInput, create_pipe_input
 from prompt_toolkit.output import DummyOutput
 
 from matlab_shell.cli import run_cli
+from matlab_shell.config import ConfigStore
 from matlab_shell.discovery import MatlabInstallation
 from matlab_shell.errors import MatlabExecutionError
+from matlab_shell.paths import DataLocation
 from matlab_shell.repl import run_repl
 from matlab_shell.session_state import WORKSPACE_QUERY
 from matlab_shell.tui import TerminalPanels
 from matlab_shell.tui_clipboard import _win_write_clipboard
 from matlab_shell.tui_files import MAX_EDITOR_FILE_BYTES, read_text_file, write_text_file
-from tests.fakes import FakeExecutionHandle, FakeSessionBackend, ScriptedPromptDriver
+from tests.fakes import FakeExecutionHandle, FakePanels, FakeSessionBackend
 from tests.test_discovery import make_fake_matlab_root
 
 
@@ -78,6 +80,7 @@ def click_label(panels: TerminalPanels, terminal: PipeInput, label: str) -> None
 
 def test_repl_refreshes_after_a_command_changes_state_then_fails(tmp_path: Path) -> None:
     root = make_fake_matlab_root(tmp_path, "R2026a")
+    inst = MatlabInstallation(root=root, release="R2026a", version="26.1", source="env")
     moved = tmp_path / "subfolder"
     moved.mkdir()
     variables: list[str] = []
@@ -91,21 +94,16 @@ def test_repl_refreshes_after_a_command_changes_state_then_fails(tmp_path: Path)
             stdout.write("\n".join(variables))
 
     backend = FakeSessionBackend(default_handler=evaluate)
-    out, err = io.StringIO(), io.StringIO()
-    result = run_cli(
-        [],
+    panels = FakePanels(["cd subfolder; x = 1; error('boom')", ".info", ".exit"])
+    result = run_repl(
         backend=backend,
+        installation=inst,
         cwd=tmp_path,
-        env={"MATLAB_SHELL_ROOT": str(root)},
-        stdout=out,
-        stderr=err,
-        prompt_driver=ScriptedPromptDriver(["cd subfolder; x = 1; error('boom')", ".info", ".exit"]),
-        history_path=tmp_path / "history",
-        config_path=tmp_path / "missing.toml",
+        panels=panels,
     )
     assert result == 0
-    assert f"Session CWD:   {moved}" in out.getvalue()
-    assert "boom" in err.getvalue()
+    assert f"Session CWD:   {moved}" in panels.output_stream.getvalue()
+    assert "boom" in panels.status_stream.getvalue()
 
 
 def test_read_and_write_text_files_preserves_encoding_and_rejects_bad_inputs(tmp_path: Path) -> None:
@@ -337,12 +335,8 @@ def test_terminal_opens_scripts_navigates_and_refreshes_shared_state(tmp_path: P
                         backend=backend,
                         installation=MatlabInstallation(tmp_path, "R2026a", "26.1", "test"),
                         cwd=tmp_path,
-                        stdout=panels.output_stream,
-                        stderr=panels.output_stream,
-                        history_path=tmp_path / "history",
-                        attach_name="Desktop",
-                        clear_screen=panels.clear_output,
                         panels=panels,
+                        attach_name="Desktop",
                     )
                 )
                 == 0
@@ -478,11 +472,6 @@ def test_editor_cua_editing_save_find_and_unsaved_confirm(tmp_path: Path) -> Non
                         backend=backend,
                         installation=MatlabInstallation(tmp_path, "R2026a", "26.1", "test"),
                         cwd=tmp_path,
-                        stdout=panels.output_stream,
-                        stderr=panels.output_stream,
-                        history_path=tmp_path / "history",
-                        editing_mode="vi",
-                        clear_screen=panels.clear_output,
                         panels=panels,
                     )
                 )
@@ -597,8 +586,8 @@ def test_command_history_output_scroll_and_resizing(tmp_path: Path) -> None:
             assert panels.run(lambda: run_repl(
                 backend=FakeSessionBackend(async_handler=evaluate),
                 installation=MatlabInstallation(tmp_path, "R2026a", "26.1", "test"),
-                cwd=tmp_path, stdout=panels.output_stream, stderr=panels.output_stream,
-                history_path=tmp_path / "history", panels=panels,
+                cwd=tmp_path,
+                panels=panels,
             )) == 0
             driver.result()
 
@@ -632,12 +621,8 @@ def test_tui_multi_shared_session_ctrl_c_and_early_eof_no_deadlock(tmp_path: Pat
                         backend=backend,
                         installation=MatlabInstallation(tmp_path, "R2026a", "26.1", "test"),
                         cwd=tmp_path,
-                        stdout=panels.output_stream,
-                        stderr=panels.output_stream,
-                        history_path=tmp_path / "history",
-                        attach_name="",
-                        clear_screen=panels.clear_output,
                         panels=panels,
+                        attach_name="",
                     )
                 )
             driver.result()
@@ -658,6 +643,7 @@ def test_tui_multi_shared_session_ctrl_c_and_early_eof_no_deadlock(tmp_path: Pat
 def test_interactive_requires_tty_and_tui_flag_is_removed(tmp_path: Path) -> None:
     root = make_fake_matlab_root(tmp_path, "R2026a")
     backend = FakeSessionBackend()
+    loc = DataLocation(root=tmp_path / "unused_data", source="portable")
     err = io.StringIO()
     result = run_cli(
         [],
@@ -666,26 +652,42 @@ def test_interactive_requires_tty_and_tui_flag_is_removed(tmp_path: Path) -> Non
         env={"MATLAB_SHELL_ROOT": str(root)},
         stdout=io.StringIO(),
         stderr=err,
-        config_path=tmp_path / "missing.toml",
+        data_location=loc,
+        is_tty=lambda: False,
     )
     assert result == 1
-    assert "requires a terminal" in err.getvalue()
-    assert "msh -c" in err.getvalue()
+    assert "requires an interactive terminal" in err.getvalue()
+    assert "matlab -batch" in err.getvalue()
     assert backend.start_calls == []
+    assert not loc.config_path.exists()
 
     with pytest.raises(SystemExit) as exc_info:
-        run_cli(["--tui"], backend=backend, cwd=tmp_path)
+        run_cli(["--tui"], backend=backend, cwd=tmp_path, data_location=loc, is_tty=lambda: True)
     assert exc_info.value.code == 2
 
 
 def test_dual_theme_switching_cjk_status_and_error_stream_styling(tmp_path: Path) -> None:
     from prompt_toolkit.utils import get_cwidth
 
-    from matlab_shell.tui_theme import DARK_PALETTE, LIGHT_PALETTE, load_appearance_mode
+    from matlab_shell.tui_theme import DARK_PALETTE, LIGHT_PALETTE
 
     cjk_dir = tmp_path / "中文测试目录_非常长的子目录名称用于验证截断"
     cjk_dir.mkdir()
-    appearance_file = tmp_path / "appearance.json"
+    data_dir = tmp_path / "data"
+    data_dir.mkdir()
+    loc = DataLocation(root=data_dir, source="portable")
+    store = ConfigStore(loc)
+    loc.config_path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "matlab": {"root": "", "no_figure": True},
+                "ui": {"theme": "system", "editing_mode": "vi"},
+                "logging": {"level": "info"},
+            }
+        ),
+        encoding="utf-8",
+    )
 
     def evaluate(code: str, stdout: TextIO, _stderr: TextIO) -> FakeExecutionHandle:
         if code == WORKSPACE_QUERY:
@@ -698,11 +700,12 @@ def test_dual_theme_switching_cjk_status_and_error_stream_styling(tmp_path: Path
     with create_pipe_input() as terminal:
         panels = TerminalPanels(
             cwd=cjk_dir,
-            history_path=tmp_path / "history",
+            history_path=loc.history_path,
             terminal_input=terminal,
             terminal_output=output,
             clipboard=InMemoryClipboard(),
-            appearance_path=appearance_file,
+            theme_mode=store.load_or_create().ui.theme,
+            on_theme_change=store.update_theme,
             detect_dark=lambda: True,
         )
 
@@ -720,17 +723,20 @@ def test_dual_theme_switching_cjk_status_and_error_stream_styling(tmp_path: Path
                 status_cells = sum(get_cwidth(fragment[1]) for fragment in panels._status())
                 assert status_cells <= output.size.columns
 
-                # Clicking theme pill cycles Auto -> Light -> Dark and persists appearance.json.
+                # Clicking theme pill cycles Auto -> Light -> Dark and persists config.json (preserving other fields).
                 wait_until(lambda: rendered_label(panels, " Auto ") is not None)
                 click_label(panels, terminal, " Auto ")
                 wait_until(lambda: panels._theme_mode == "light" and not panels._is_dark)
                 light_attrs = panels.app.renderer.style.get_attrs_for_style_str("class:editor.body")
                 assert light_attrs.color == LIGHT_PALETTE.foreground.lstrip("#")
-                assert load_appearance_mode(appearance_file) == "light"
+                saved_light = store.load_or_create()
+                assert saved_light.ui.theme == "light"
+                assert saved_light.matlab.no_figure is True
+                assert saved_light.ui.editing_mode == "vi"
 
                 click_label(panels, terminal, " Light ")
                 wait_until(lambda: panels._theme_mode == "dark" and panels._is_dark)
-                assert load_appearance_mode(appearance_file) == "dark"
+                assert store.load_or_create().ui.theme == "dark"
 
                 # Meta-Command errors & warnings use error/warning styles while startup info uses info.
                 terminal.send_text(".unknown\r")
@@ -755,9 +761,6 @@ def test_dual_theme_switching_cjk_status_and_error_stream_styling(tmp_path: Path
                         backend=backend,
                         installation=MatlabInstallation(tmp_path, "R2026a", "26.1", "test"),
                         cwd=cjk_dir,
-                        stdout=panels.output_stream,
-                        stderr=panels.status_stream,
-                        history_path=tmp_path / "history",
                         panels=panels,
                     )
                 )
@@ -765,19 +768,23 @@ def test_dual_theme_switching_cjk_status_and_error_stream_styling(tmp_path: Path
             )
             driver.result()
 
-    # Explicit config theme overrides persisted appearance.json.
+    # Failure to persist theme change still updates in-memory theme without crashing.
+    def failing_persist(_mode: str) -> None:
+        raise OSError("disk full")
+
     with create_pipe_input() as terminal:
-        panels_override = TerminalPanels(
+        panels_err = TerminalPanels(
             cwd=tmp_path,
             history_path=tmp_path / "history2",
             terminal_input=terminal,
             terminal_output=DummyOutput(),
-            theme_mode="light",
-            appearance_path=appearance_file,
+            theme_mode="system",
+            on_theme_change=failing_persist,
             detect_dark=lambda: True,
         )
-        assert panels_override._theme_mode == "light"
-        assert panels_override._is_dark is False
+        panels_err._cycle_theme()
+        assert panels_err._theme_mode == "light"
+        assert panels_err._is_dark is False
 
 
 def test_command_multiline_prefix_and_micro_editor_shortcuts(tmp_path: Path) -> None:
@@ -909,9 +916,6 @@ def test_command_multiline_prefix_and_micro_editor_shortcuts(tmp_path: Path) -> 
                         backend=backend,
                         installation=MatlabInstallation(tmp_path, "R2026a", "26.1", "test"),
                         cwd=tmp_path,
-                        stdout=panels.output_stream,
-                        stderr=panels.status_stream,
-                        history_path=tmp_path / "history",
                         panels=panels,
                     )
                 )
@@ -1016,9 +1020,6 @@ def test_click_output_focuses_command_history_prefix_and_menu_height(tmp_path: P
                         backend=backend,
                         installation=MatlabInstallation(tmp_path, "R2026a", "26.1", "test"),
                         cwd=tmp_path,
-                        stdout=panels.output_stream,
-                        stderr=panels.status_stream,
-                        history_path=history_file,
                         panels=panels,
                     )
                 )
@@ -1160,9 +1161,6 @@ def test_editor_tracks_line_endings_across_moves_cuts_pastes_undo_and_blank_line
                         backend=backend,
                         installation=MatlabInstallation(tmp_path, "R2026a", "26.1", "test"),
                         cwd=tmp_path,
-                        stdout=panels.output_stream,
-                        stderr=panels.status_stream,
-                        history_path=tmp_path / "history",
                         panels=panels,
                     )
                 )
@@ -1326,9 +1324,6 @@ def test_editor_selection_replace_navigation_redo_backspace_and_move_bounds(
                         backend=backend,
                         installation=MatlabInstallation(tmp_path, "R2026a", "26.1", "test"),
                         cwd=tmp_path,
-                        stdout=panels.output_stream,
-                        stderr=panels.status_stream,
-                        history_path=tmp_path / "history",
                         panels=panels,
                     )
                 )
@@ -1490,9 +1485,6 @@ def test_ctrl_v_multiline_paste_arrow_deselect_bounded_lexer_and_handle_errors(
                         backend=backend,
                         installation=MatlabInstallation(tmp_path, "R2026a", "26.1", "test"),
                         cwd=tmp_path,
-                        stdout=panels.output_stream,
-                        stderr=panels.status_stream,
-                        history_path=tmp_path / "history",
                         panels=panels,
                     )
                 )
@@ -1630,9 +1622,6 @@ def test_block_comment_sync_shift_newline_selection_and_clipboard_origin(
                         backend=backend,
                         installation=MatlabInstallation(tmp_path, "R2026a", "26.1", "test"),
                         cwd=tmp_path,
-                        stdout=panels.output_stream,
-                        stderr=panels.status_stream,
-                        history_path=tmp_path / "history",
                         panels=panels,
                     )
                 )

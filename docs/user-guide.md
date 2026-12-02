@@ -11,7 +11,8 @@
 ### 1. 准备条件
 
 - 电脑上已安装并激活 **MATLAB R2023b 或更高版本**（已在 **Windows + R2026a** 完成实测；其余版本与 macOS / Linux 为实验性支持）。
-- 使用下方安装包或脚本时**无需单独安装 Python**；仅在通过 Python 工具链安装或从源码运行时需要 Python：**R2023b–R2024a** 最高支持 **3.11**，**R2024b–R2025b** 最高支持 **3.12**，**R2026a** 支持 **3.11–3.13**（全版本统一推荐 **3.11**）。
+- 使用下方安装包或脚本时**无需单独安装 Python**；仅从源码开发或运行时需要 Python：**R2023b–R2024a** 最高支持 **3.11**，**R2024b–R2025b** 最高支持 **3.12**，**R2026a** 支持 **3.11–3.13**（全版本统一推荐 **3.11**）。
+- `msh` 只运行交互式终端界面，需要真实终端（TTY）。非交互脚本请使用 MATLAB 自带的 `matlab -batch`。
 
 ### 2. 选择一种方式安装
 
@@ -37,11 +38,12 @@
     ```
   > 若通过环境变量 `MATLAB_SHELL_INSTALL_DIR` 自定义安装目录，该目录必须为空或仅含旧版 `matlab-shell` 文件，否则脚本会拒绝覆盖以防误删其他文件。
 - **手动下载解压**：从 [Releases](https://github.com/muzijin701/matlab-shell/releases) 下载对应平台压缩包（提供 `windows-x86_64`、`linux-x86_64`、`macos-arm64`），解压后把目录加入 `PATH`。
-- **Python 工具链**（适合其他架构或开发者）：
+- **从源码运行**（适合开发者；无预构建包的平台可用此方式）：
   ```powershell
-  uv tool install --python 3.11 git+https://github.com/muzijin701/matlab-shell.git
-  # 或
-  pipx install --python 3.11 git+https://github.com/muzijin701/matlab-shell.git
+  git clone https://github.com/muzijin701/matlab-shell.git
+  cd matlab-shell
+  uv sync
+  uv run msh
   ```
 
 ### 3. 验证安装
@@ -103,14 +105,12 @@ msh --version
 | 想做什么 | 命令示例 | 说明 |
 |---|---|---|
 | 打开交互界面 | `msh` | 启动 MATLAB 并自动切换到当前终端目录 |
-| 直接运行脚本后退出 | `msh demo.m` | 结果输出到标准输出，适合脚本或重定向 |
-| 运行单条语句后退出 | `msh -c "disp(1 + 1)"` | 适合自动化任务与管道（如 `> out.txt`） |
-| 跑完脚本再进入界面 | `msh -i demo.m` | 保留运行后的变量，继续在界面里交互查看 |
 | 连接已打开的 MATLAB | `msh --attach` | 免等待冷启动，直接连入桌面 MATLAB |
+| 连接并同步工作目录 | `msh --attach MySession --cd` | 把 MATLAB 当前目录切换到终端目录 |
 | 临时指定 MATLAB 路径 | `msh --matlab-root "C:\Program Files\MATLAB\R2026a"` | 临时覆盖默认自动查找路径 |
 | 开关原生绘图窗口 | `msh --no-figure` / `msh --figure` | 禁止或强制开启 MATLAB Figure 弹窗 |
 
-> 提示：交互界面只能在真实终端窗口中打开；在自动化脚本或管道等无交互环境下，请使用 `msh demo.m` 或 `msh -c "..."`。
+> 提示：`msh` 仅支持交互式终端。无交互脚本或管道请直接使用 MATLAB 自带的 `matlab -batch`。
 
 ---
 
@@ -147,46 +147,49 @@ msh --version
 | `.vars` | 在命令区打印当前工作区变量清单 |
 | `.sessions` | 列出当前可连接的共享 MATLAB 会话 |
 | `.attach [名称]` | 切换到指定的共享 MATLAB 会话 |
-| `.info` | 显示当前连接的 MATLAB 路径、版本和工作目录 |
+| `.info` | 显示当前连接的 MATLAB 路径、版本、工作目录及数据/配置/日志路径 |
 | `.exit` | 退出界面（若为共享会话则仅断开连接） |
 
 ---
 
-## 六、可选配置（一般无需设置）
+## 六、数据目录与配置（一般无需设置）
 
-开箱即用。如果想保存固定偏好，可在下列路径新建 `config.toml`：
+开箱即用。`matlab-shell` 将只读的**程序目录**与**数据目录**分离，首次启动会在数据目录创建 `config.json` 和命令历史。独立压缩包内置空 `data/` 文件夹（**便携模式**）；包管理器和安装脚本（Windows 默认 `%LOCALAPPDATA%\Programs\matlab-shell`，macOS / Linux 默认 `~/.local/share/matlab-shell` 并软链至 `~/.local/bin`）会移除 `data/` 并统一使用 `~/.matlab-shell`（Windows：`%USERPROFILE%\.matlab-shell`）。压缩包中的 `data/` 不可写时回退用户目录；源码开发可在仓库根目录手动创建 `data/` 启用便携模式。
 
-- **Windows**：`%APPDATA%\matlab-shell\config.toml`
-- **macOS**：`~/Library/Application Support/matlab-shell/config.toml`
-- **Linux**：`${XDG_CONFIG_HOME:-~/.config}/matlab-shell/config.toml`
+> 从 `0.2.1` 及更早版本升级：旧版 `config.toml`、`appearance.json` 以及旧系统标准目录（`%APPDATA%\matlab-shell`、`%LOCALAPPDATA%\matlab-shell`、`~/Library/Application Support/matlab-shell`、`~/.config/matlab-shell`、`~/.local/share/matlab-shell`）中的数据**不会自动迁移**。若此前在 Windows 使用旧版 `install.ps1` 安装，升级后请手动从用户 `PATH` 移除旧的 `%LOCALAPPDATA%\matlab-shell\bin` 并清理旧目录。
 
-可用配置项（全部可选）：
+配置项均可省略；切换界面主题时会自动保存：
 
-```toml
-# 固定使用的 MATLAB 安装目录
-matlab_root = "C:\\Program Files\\MATLAB\\R2026a"
-
-# 命令区编辑键位："emacs"（默认）或 "vi"（不影响编辑器面板）
-editing_mode = "emacs"
-
-# 是否默认屏蔽原生 Figure 绘图窗口（可用 --figure 临时开启）
-no_figure = false
-
-# 外观主题："system"（跟随系统，默认）、"light"（浅色）或 "dark"（深色）
-theme = "system"
+```json
+{
+  "version": 1,
+  "matlab": {
+    "root": "C:\\Program Files\\MATLAB\\R2026a",
+    "no_figure": false
+  },
+  "ui": {
+    "theme": "system",
+    "editing_mode": "emacs"
+  },
+  "logging": {
+    "level": "info"
+  }
+}
 ```
 
-查找本机 MATLAB 的顺序为：`--matlab-root` 参数 > `MATLAB_SHELL_ROOT` / `MATLAB_ROOT` 环境变量 > `config.toml` > `PATH` > 系统默认安装目录 / Windows 注册表（自动选最新可用版本）。
+查找 MATLAB 的优先级为：`--matlab-root` 参数 > `MATLAB_SHELL_ROOT` / `MATLAB_ROOT` 环境变量 > `config.json` > `PATH` > 系统默认安装目录 / Windows 注册表（自动选最新可用版本）。`config.json` 损坏或版本不受支持时，程序会报错且不会覆盖文件；旧版 `config.toml` 和 `appearance.json` 不会自动迁移。
+
+诊断日志写入数据目录的 `logs/app.log`；文件达到 1 MiB 后会轮换为 `app.log.prev`。日志不会写入标准输出或错误输出，也不会记录 MATLAB 代码、执行结果、工作区变量值或编辑器文件内容。可在配置的 `logging.level` 或环境变量 `MATLAB_SHELL_LOG_LEVEL` 中设置 `debug`、`info`、`warning` 或 `error`。
 
 ---
 
 ## 七、常见问题
 
 - **提示找不到 MATLAB 或版本不支持怎么办？**
-  请确认已安装 **MATLAB R2023b 或更新版本**。若安装目录不在默认位置且未加入 `PATH`，可通过 `--matlab-root`、`MATLAB_SHELL_ROOT` 或 `config.toml` 指定 MATLAB 根目录。
+  请确认已安装 **MATLAB R2023b 或更新版本**。若安装目录不在默认位置且未加入 `PATH`，可通过 `--matlab-root`、`MATLAB_SHELL_ROOT` 或 `config.json` 指定 MATLAB 根目录。
 - **为什么 `input()` 和 `keyboard` 不能在终端里交互输入？**
   受底层无桌面引擎限制，无法从终端读取标准输入。调试代码请改用 `disp`/`fprintf` 或直接在工作区与命令区查看变量；需要输入参数时请改写成函数参数或提前在工作区赋值。
 - **为什么 `.m` 脚本里的 `clc` 或桌面端的 `clc` 没有清空 `msh`？**
   只有直接在 `msh` 的 `>>` 提示符单独输入 `clc` 才会清空当前命令区（并在共享会话下同步清空桌面 MATLAB）；脚本内部的 `clc` 以及桌面端主动执行的 `clc` 不会触发终端清屏。
 - **不想运行画图脚本时不停弹出 Figure 窗口怎么办？**
-  启动时加上 `--no-figure`，或在 `config.toml` 里设置 `no_figure = true`；临时需要看图时再传 `--figure` 覆盖即可。
+  启动时加上 `--no-figure`，或在 `config.json` 的 `matlab.no_figure` 中设置 `true`；临时需要看图时再传 `--figure` 覆盖即可。

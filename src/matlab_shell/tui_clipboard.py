@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ctypes
+import logging
 import platform
 import shutil
 import subprocess
@@ -10,6 +11,8 @@ import time
 from ctypes import wintypes
 
 from prompt_toolkit.clipboard import ClipboardData, InMemoryClipboard
+
+logger = logging.getLogger(__name__)
 
 _CF_UNICODETEXT = 13
 _GMEM_MOVEABLE = 0x0002
@@ -187,7 +190,8 @@ class SystemClipboard(InMemoryClipboard):
                         )
                         if result.returncode == 0:
                             return True
-        except Exception:
+        except Exception as exc:
+            logger.warning("System clipboard write failed (%s): %s", system, exc)
             return False
         return False
 
@@ -208,6 +212,7 @@ class SystemClipboard(InMemoryClipboard):
                     )
                     if res.returncode == 0:
                         return res.stdout.decode("utf-8")
-        except Exception:
+        except Exception as exc:
+            logger.warning("System clipboard read failed (%s): %s", system, exc)
             return None
         return None

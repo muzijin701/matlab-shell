@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import asyncio
 import io
+import logging
 import re
 import time
 from collections import deque
@@ -59,9 +60,11 @@ from prompt_toolkit.formatted_text import to_formatted_text
 from pygments.lexers.matlab import MatlabLexer
 
 from matlab_shell.backend import MatlabSession, SessionBackend
+from matlab_shell.config import AppConfig, ConfigStore
 from matlab_shell.config import EditingMode as ConfigEditingMode
 from matlab_shell.discovery import MatlabInstallation
 from matlab_shell.errors import MatlabShellError
+from matlab_shell.paths import DataLocation
 from matlab_shell.repl import build_repl_key_bindings, run_repl
 from matlab_shell.session_state import SessionState, StateRequest, WorkspaceVariable
 from matlab_shell.tui_clipboard import SystemClipboard
@@ -76,14 +79,14 @@ from matlab_shell.tui_files import (
 from matlab_shell.tui_theme import (
     ThemeMode,
     build_tui_style,
-    load_appearance_mode,
     next_theme_mode,
     resolve_color_depth,
     resolve_is_dark,
-    save_appearance_mode,
     system_dark,
     theme_mode_label,
 )
+
+logger = logging.getLogger(__name__)
 
 _POLL_WAIT = 0.05
 _OUTPUT_LIMIT = 200_000
@@ -730,8 +733,8 @@ class TerminalPanels:
         refresh_interval: float = 1.0,
         clipboard: Clipboard | None = None,
         installation: MatlabInstallation | None = None,
-        theme_mode: ThemeMode | None = None,
-        appearance_path: Path | None = None,
+        theme_mode: ThemeMode = "system",
+        on_theme_change: Callable[[ThemeMode], Any] | None = None,
         detect_dark: Callable[[], bool] = system_dark,
     ) -> None:
         self._inputs: Queue[Any] = Queue()
@@ -744,14 +747,9 @@ class TerminalPanels:
         self._pending: StateRequest | None = None
         self._state_error: str | None = None
         self._user_editing_mode: ConfigEditingMode = editing_mode
-        self._appearance_path = appearance_path
+        self._on_theme_change = on_theme_change
         self._detect_dark = detect_dark
-        persisted_theme = (
-            load_appearance_mode(appearance_path) if appearance_path is not None else None
-        )
-        self._theme_mode: ThemeMode = (
-            theme_mode if theme_mode is not None else (persisted_theme or "system")
-        )
+        self._theme_mode: ThemeMode = theme_mode
         self._is_dark = resolve_is_dark(self._theme_mode, detect_dark=self._detect_dark)
         self._style = build_tui_style(self._is_dark)
 
@@ -1212,6 +1210,7 @@ class TerminalPanels:
         message = str(exc)
         if self._state_error != message:
             self._state_error = message
+            logger.warning("Failed to poll MATLAB session state: %s", message)
             self.output_stream.write(f"Unable to read MATLAB session state: {message}\n")
         self._schedule(self._show_workspace_error, message)
 
@@ -1600,11 +1599,11 @@ class TerminalPanels:
 
     def _cycle_theme(self) -> None:
         next_mode = next_theme_mode(self._theme_mode)
-        if self._appearance_path is not None:
+        if self._on_theme_change is not None:
             try:
-                save_appearance_mode(self._appearance_path, next_mode)
-            except OSError:
-                pass
+                self._on_theme_change(next_mode)
+            except (OSError, MatlabShellError) as exc:
+                logger.warning("Failed to persist theme change (%s): %s", next_mode, exc)
         self._theme_mode = next_mode
         is_dark = resolve_is_dark(next_mode, detect_dark=self._detect_dark)
         if is_dark != self._is_dark:
@@ -2926,39 +2925,30 @@ def run_tui(
     backend: SessionBackend,
     installation: MatlabInstallation,
     cwd: Path,
-    history_path: Path,
-    initial_command: str | None,
-    initial_script: Path | None,
+    data_location: DataLocation,
+    config_store: ConfigStore,
+    config: AppConfig,
     no_figure: bool,
     attach_name: str | None,
     sync_cwd_on_attach: bool,
-    editing_mode: ConfigEditingMode,
-    theme_mode: ThemeMode | None = None,
-    appearance_path: Path | None = None,
 ) -> int:
     panels = TerminalPanels(
         cwd=cwd,
-        history_path=history_path,
-        editing_mode=editing_mode,
+        history_path=data_location.history_path,
+        editing_mode=config.ui.editing_mode,
         installation=installation,
-        theme_mode=theme_mode,
-        appearance_path=appearance_path,
+        theme_mode=config.ui.theme,
+        on_theme_change=config_store.update_theme,
     )
     return panels.run(
         lambda: run_repl(
             backend=backend,
             installation=installation,
             cwd=cwd,
-            stdout=panels.output_stream,
-            stderr=panels.status_stream,
-            history_path=history_path,
-            initial_command=initial_command,
-            initial_script=initial_script,
+            panels=panels,
             no_figure=no_figure,
             attach_name=attach_name,
             sync_cwd_on_attach=sync_cwd_on_attach,
-            editing_mode=editing_mode,
-            clear_screen=panels.clear_output,
-            panels=panels,
+            data_location=data_location,
         )
     )

@@ -1,6 +1,6 @@
 # matlab-shell
 
-An interactive terminal shell for driving a local MATLAB installation directly from a system console without launching the MATLAB Desktop GUI.
+An interactive terminal TUI workspace for driving a local MATLAB installation directly from a system console without launching the MATLAB Desktop GUI.
 
 ## Language
 
@@ -23,6 +23,22 @@ _Avoid_: Scope, environment, memory
 **Session Working Directory**:
 The active **Session**'s current MATLAB folder, as reported by `pwd`.
 
+**Program Directory**:
+The read-only installation or extraction folder containing the `matlab-shell` executables and bundled runtime, separate from user data.
+_Avoid_: App folder, working directory, portable root
+
+**Data Directory**:
+The single local root folder storing application configuration, **Command History**, and diagnostic logs, resolved via **Portable Mode** first and **Installed Mode** otherwise.
+_Avoid_: Config directory, cache directory, state directory
+
+**Portable Mode**:
+Self-contained storage mode enabled when a writable `data/` subfolder exists next to the **Program Directory** (default for unpacked GitHub Releases archives and opt-in for local source checkouts).
+_Avoid_: Green edition, single-folder mode
+
+**Installed Mode**:
+Separated storage mode where the **Program Directory** has no bundled `data/` subfolder and the **Data Directory** lives in the user's home folder (`~/.matlab-shell`), so upgrades preserve user data.
+_Avoid_: Global install mode, system mode
+
 **Files Pane**:
 The area of the interactive terminal interface that shows the local directory tree rooted at the **Session Working Directory**.
 
@@ -43,10 +59,6 @@ The list of previously submitted commands available for recall in **Command Inpu
 
 **Editor Pane**:
 The area of the interactive terminal interface where an open text file is displayed for reading and editing.
-
-**One-Shot Execution**:
-Running a single `.m` script file or inline MATLAB expression directly from the command line and exiting upon completion, without entering the interactive prompt.
-_Avoid_: Batch mode, headless run, script mode
 
 **Meta-Command**:
 A `.`-prefixed control command entered at the interactive prompt to manage `matlab-shell` or inspect the active **Session**, rather than being evaluated as MATLAB code.

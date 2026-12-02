@@ -1,170 +1,216 @@
-"""Tests for optional `config.toml` loading and precedence."""
+"""Tests for versioned `config.json` loading, validation, precedence, and CLI flags."""
 
 from __future__ import annotations
 
 import io
+import json
 from pathlib import Path
+from typing import Any
 
 import pytest
 
 from matlab_shell.cli import run_cli
-from matlab_shell.config import load_config
+from matlab_shell.config import AppConfig, ConfigStore, parse_config_bytes
 from matlab_shell.errors import MatlabConfigError
-from matlab_shell.paths import get_config_path
+from matlab_shell.paths import DataLocation
 from tests.fakes import FakeSessionBackend
 from tests.test_discovery import make_fake_matlab_root
 
 
-def test_missing_config_returns_defaults_silently(tmp_path: Path) -> None:
-    cfg = load_config(tmp_path / "nonexistent" / "config.toml")
-    assert cfg.matlab_root is None
-    assert cfg.editing_mode == "emacs"
-    assert cfg.no_figure is False
-    assert cfg.theme is None
-    assert cfg.source_path is None
+def _make_location(tmp_path: Path, name: str = "data") -> DataLocation:
+    root = tmp_path / name
+    root.mkdir(parents=True, exist_ok=True)
+    return DataLocation(root=root, source="portable")
 
 
-def test_config_applies_and_respects_precedence(tmp_path: Path) -> None:
-    r_cfg = make_fake_matlab_root(tmp_path, "cfg_R2025a", release="R2025a")
-    r_env = make_fake_matlab_root(tmp_path, "env_R2025b", release="R2025b")
-    r_cli = make_fake_matlab_root(tmp_path, "cli_R2026a", release="R2026a")
-    r_path = make_fake_matlab_root(tmp_path, "path_R2026a", release="R2026a", with_exe=True)
+def test_load_or_create_generates_default_config_json(tmp_path: Path) -> None:
+    loc = _make_location(tmp_path)
+    store = ConfigStore(loc)
+    cfg = store.load_or_create()
 
-    cfg_file = tmp_path / "config.toml"
-    cfg_file.write_text(
-        f'matlab_root = "{r_cfg.as_posix()}"\nediting_mode = "vi"\nno_figure = true\ntheme = "dark"\n',
+    assert cfg == AppConfig()
+    assert cfg.effective_matlab_root is None
+    assert loc.config_path.is_file()
+    raw = json.loads(loc.config_path.read_text(encoding="utf-8"))
+    assert raw == {
+        "version": 1,
+        "matlab": {"root": "", "no_figure": False},
+        "ui": {"theme": "system", "editing_mode": "emacs"},
+        "logging": {"level": "info"},
+    }
+
+
+def test_update_theme_atomically_preserves_other_settings(tmp_path: Path) -> None:
+    loc = _make_location(tmp_path)
+    loc.config_path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "matlab": {"root": "C:/MATLAB/R2026a", "no_figure": True},
+                "ui": {"theme": "system", "editing_mode": "vi"},
+                "logging": {"level": "debug"},
+            }
+        ),
         encoding="utf-8",
     )
+    store = ConfigStore(loc)
+    updated = store.update_theme("dark")
+    assert updated.ui.theme == "dark"
+    assert updated.ui.editing_mode == "vi"
+    assert updated.matlab.root == "C:/MATLAB/R2026a"
+    assert updated.matlab.no_figure is True
+    assert updated.logging.level == "debug"
 
-    loaded = load_config(cfg_file)
-    assert loaded.editing_mode == "vi"
-    assert loaded.no_figure is True
-    assert loaded.theme == "dark"
-
-    # config.toml beats PATH and applies no_figure=true
-    backend1 = FakeSessionBackend()
-    code1 = run_cli(
-        ["-c", "x=1"],
-        backend=backend1,
-        env={},
-        cwd=tmp_path,
-        stdout=io.StringIO(),
-        stderr=io.StringIO(),
-        which=lambda _cmd: str(r_path / "bin" / "matlab"),
-        config_path=cfg_file,
-    )
-    assert code1 == 0
-    assert backend1.start_calls[0].installation.root == r_cfg
-    assert backend1.start_calls[0].no_figure is True
-
-    # Environment beats config.toml
-    backend2 = FakeSessionBackend()
-    code2 = run_cli(
-        ["-c", "x=1"],
-        backend=backend2,
-        env={"MATLAB_SHELL_ROOT": str(r_env)},
-        cwd=tmp_path,
-        stdout=io.StringIO(),
-        stderr=io.StringIO(),
-        config_path=cfg_file,
-    )
-    assert code2 == 0
-    assert backend2.start_calls[0].installation.root == r_env
-
-    # CLI --matlab-root beats environment and config.toml
-    backend3 = FakeSessionBackend()
-    code3 = run_cli(
-        ["--matlab-root", str(r_cli), "-c", "x=1"],
-        backend=backend3,
-        env={"MATLAB_SHELL_ROOT": str(r_env)},
-        cwd=tmp_path,
-        stdout=io.StringIO(),
-        stderr=io.StringIO(),
-        config_path=cfg_file,
-    )
-    assert code3 == 0
-    assert backend3.start_calls[0].installation.root == r_cli
+    reloaded = store.load_or_create()
+    assert reloaded == updated
 
 
 @pytest.mark.parametrize(
-    "bad_toml",
+    "bad_raw",
     [
-        "not = valid = toml",
-        'unknown_option = "foo"\n',
-        'editing_mode = "nano"\n',
-        'no_figure = "yes"\n',
-        'theme = "purple"\n',
-        "matlab_root = 123\n",
+        b"{not json",
+        b"[]",
+        b'{"version": 1, "version": 1}',
+        b'{"version": 2}',
+        b'{"version": true}',
+        b'{"version": 1, "unknown": 1}',
+        b'{"version": 1, "matlab": {"extra": 1}}',
+        b'{"version": 1, "matlab": {"root": "line1\\nline2"}}',
+        b'{"version": 1, "matlab": {"no_figure": "yes"}}',
+        b'{"version": 1, "ui": {"editing_mode": "nano"}}',
+        b'{"version": 1, "ui": {"theme": "purple"}}',
+        b'{"version": 1, "logging": {"level": "trace"}}',
     ],
 )
-def test_malformed_config_reports_path_and_nonzero_exit(
-    tmp_path: Path,
-    bad_toml: str,
-) -> None:
-    cfg_file = tmp_path / "config.toml"
-    cfg_file.write_text(bad_toml, encoding="utf-8")
+def test_malformed_config_errors_without_overwriting(tmp_path: Path, bad_raw: bytes) -> None:
+    loc = _make_location(tmp_path)
+    loc.config_path.write_bytes(bad_raw)
 
-    with pytest.raises(MatlabConfigError, match="config.toml"):
-        load_config(cfg_file)
+    with pytest.raises(MatlabConfigError, match="config.json"):
+        parse_config_bytes(bad_raw, source_path=loc.config_path)
 
     err = io.StringIO()
     code = run_cli(
-        ["-c", "x=1"],
+        [],
         backend=FakeSessionBackend(),
         env={},
         cwd=tmp_path,
         stdout=io.StringIO(),
         stderr=err,
-        config_path=cfg_file,
+        data_location=loc,
+        is_tty=lambda: True,
+        tui_runner=lambda **_kwargs: 0,
     )
     assert code == 1
-    assert str(cfg_file) in err.getvalue()
+    assert str(loc.config_path) in err.getvalue()
+    assert loc.config_path.read_bytes() == bad_raw
 
 
-def test_config_path_per_platform(tmp_path: Path) -> None:
-    assert (
-        get_config_path(env={"APPDATA": str(tmp_path / "Roaming")}, system="Windows", home=tmp_path)
-        == tmp_path / "Roaming" / "matlab-shell" / "config.toml"
+def test_config_applies_and_respects_precedence_for_tui_launch(tmp_path: Path) -> None:
+    r_cfg = make_fake_matlab_root(tmp_path, "cfg_R2025a", release="R2025a")
+    r_env = make_fake_matlab_root(tmp_path, "env_R2025b", release="R2025b")
+    r_cli = make_fake_matlab_root(tmp_path, "cli_R2026a", release="R2026a")
+    r_path = make_fake_matlab_root(tmp_path, "path_R2026a", release="R2026a", with_exe=True)
+
+    loc = _make_location(tmp_path)
+    loc.config_path.write_text(
+        json.dumps(
+            {
+                "version": 1,
+                "matlab": {"root": r_cfg.as_posix(), "no_figure": True},
+                "ui": {"theme": "dark", "editing_mode": "vi"},
+                "logging": {"level": "info"},
+            }
+        ),
+        encoding="utf-8",
     )
-    assert (
-        get_config_path(env={}, system="Darwin", home=tmp_path)
-        == tmp_path / "Library" / "Application Support" / "matlab-shell" / "config.toml"
-    )
-    assert (
-        get_config_path(env={"XDG_CONFIG_HOME": str(tmp_path / "cfg")}, system="Linux", home=tmp_path)
-        == tmp_path / "cfg" / "matlab-shell" / "config.toml"
-    )
 
+    captured: list[dict[str, Any]] = []
 
-def test_figure_and_no_figure_override_config(tmp_path: Path) -> None:
-    matlab_root = make_fake_matlab_root(tmp_path, "R2026a", release="R2026a")
+    def fake_tui(**kwargs: Any) -> int:
+        captured.append(kwargs)
+        return 0
 
-    cfg_true = tmp_path / "cfg_true.toml"
-    cfg_true.write_text("no_figure = true\n", encoding="utf-8")
-    backend1 = FakeSessionBackend()
+    # 1. config.json beats PATH and applies matlab.no_figure & ui settings
     code1 = run_cli(
-        ["--figure", "-c", "x=1"],
-        backend=backend1,
-        env={"MATLAB_SHELL_ROOT": str(matlab_root)},
+        [],
+        backend=FakeSessionBackend(),
+        env={},
         cwd=tmp_path,
         stdout=io.StringIO(),
         stderr=io.StringIO(),
-        config_path=cfg_true,
+        which=lambda _cmd: str(r_path / "bin" / "matlab"),
+        data_location=loc,
+        is_tty=lambda: True,
+        tui_runner=fake_tui,
     )
     assert code1 == 0
-    assert backend1.start_calls[0].no_figure is False
+    assert captured[-1]["installation"].root == r_cfg
+    assert captured[-1]["no_figure"] is True
+    assert captured[-1]["config"].ui.editing_mode == "vi"
+    assert captured[-1]["config"].ui.theme == "dark"
 
-    cfg_false = tmp_path / "cfg_false.toml"
-    cfg_false.write_text("no_figure = false\n", encoding="utf-8")
-    backend2 = FakeSessionBackend()
+    # 2. Environment beats config.json
     code2 = run_cli(
-        ["--no-figure", "-c", "x=1"],
-        backend=backend2,
-        env={"MATLAB_SHELL_ROOT": str(matlab_root)},
+        [],
+        backend=FakeSessionBackend(),
+        env={"MATLAB_SHELL_ROOT": str(r_env)},
         cwd=tmp_path,
         stdout=io.StringIO(),
         stderr=io.StringIO(),
-        config_path=cfg_false,
+        data_location=loc,
+        is_tty=lambda: True,
+        tui_runner=fake_tui,
     )
     assert code2 == 0
-    assert backend2.start_calls[0].no_figure is True
+    assert captured[-1]["installation"].root == r_env
+
+    # 3. --matlab-root and --figure override env and config.json without mutating config.json
+    code3 = run_cli(
+        ["--matlab-root", str(r_cli), "--figure", "--attach", "MySession", "--cd"],
+        backend=FakeSessionBackend(),
+        env={"MATLAB_SHELL_ROOT": str(r_env)},
+        cwd=tmp_path,
+        stdout=io.StringIO(),
+        stderr=io.StringIO(),
+        data_location=loc,
+        is_tty=lambda: True,
+        tui_runner=fake_tui,
+    )
+    assert code3 == 0
+    assert captured[-1]["installation"].root == r_cli
+    assert captured[-1]["no_figure"] is False
+    assert captured[-1]["attach_name"] == "MySession"
+    assert captured[-1]["sync_cwd_on_attach"] is True
+    assert ConfigStore(loc).load_or_create().matlab.no_figure is True
+
+
+@pytest.mark.parametrize("bad_argv", [["demo.m"], ["-c", "disp(1)"], ["-i"], ["--tui"]])
+def test_removed_cli_and_oneshot_flags_fail_with_argparse_error(
+    tmp_path: Path,
+    bad_argv: list[str],
+) -> None:
+    loc = _make_location(tmp_path, "unused_data")
+    with pytest.raises(SystemExit) as exc_info:
+        run_cli(
+            bad_argv,
+            backend=FakeSessionBackend(),
+            cwd=tmp_path,
+            data_location=loc,
+            is_tty=lambda: True,
+        )
+    assert exc_info.value.code == 2
+    assert not loc.config_path.exists()
+    assert not loc.logs_dir.exists()
+
+
+@pytest.mark.parametrize("flag", ["--version", "--help"])
+def test_version_and_help_exit_cleanly_without_touching_data_dir(
+    tmp_path: Path,
+    flag: str,
+) -> None:
+    loc = DataLocation(root=tmp_path / "never_created", source="portable")
+    with pytest.raises(SystemExit) as exc_info:
+        run_cli([flag], data_location=loc)
+    assert exc_info.value.code == 0
+    assert not loc.root.exists()

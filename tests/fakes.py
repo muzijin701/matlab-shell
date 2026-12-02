@@ -1,4 +1,4 @@
-"""In-memory fakes for testing above the SessionBackend seam."""
+"""In-memory fakes for testing above the SessionBackend and SessionPanels seams."""
 
 from __future__ import annotations
 
@@ -7,6 +7,8 @@ from collections.abc import Callable, Iterable
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, TextIO
+
+from prompt_toolkit.completion import Completer
 
 from matlab_shell.backend import ExecutionHandle, MatlabSession
 from matlab_shell.discovery import MatlabInstallation
@@ -267,12 +269,61 @@ class FakeSessionBackend:
         return session
 
 
-class ScriptedPromptDriver:
-    """Fake PromptDriver yielding scripted strings or exceptions (e.g. KeyboardInterrupt)."""
+class FakePanels:
+    """Lightweight in-memory SessionPanels implementation for deterministic REPL tests."""
 
-    def __init__(self, steps: Iterable[str | BaseException]) -> None:
+    commands = (".open", ".save", ".close")
+
+    def __init__(
+        self,
+        steps: Iterable[str | BaseException],
+        *,
+        stdout: io.StringIO | None = None,
+        stderr: io.StringIO | None = None,
+        clear_screen: Callable[[], None] | None = None,
+        on_step: Callable[[str], None] | None = None,
+        confirm_exit_result: bool = True,
+    ) -> None:
         self._steps = iter(steps)
+        self.output_stream = stdout if stdout is not None else io.StringIO()
+        self.status_stream = stderr if stderr is not None else io.StringIO()
+        self.error_stream = self.status_stream
+        self._clear_screen = clear_screen
+        self._on_step = on_step
+        self._confirm_exit_result = confirm_exit_result
         self.prompts: list[str] = []
+        self.cleared_count = 0
+        self.completer: Completer | None = None
+        self.installation: MatlabInstallation | None = None
+        self.executing_history: list[bool] = []
+        self.help_written = False
+        self.cancelled_pending = False
+
+    def set_completer(self, completer: Completer) -> None:
+        self.completer = completer
+
+    def set_installation(self, installation: MatlabInstallation) -> None:
+        self.installation = installation
+
+    def refresh(self, session: MatlabSession, *, fallback: Path) -> SessionState | None:
+        handle = session.snapshot_async()
+        try:
+            state = handle.result()
+        except MatlabExecutionError:
+            cwd_raw = session.pwd().strip()
+            return SessionState(Path(cwd_raw) if cwd_raw else fallback)
+        if not str(state.cwd) or state.cwd == Path("."):
+            cwd_raw = session.pwd().strip()
+            if cwd_raw:
+                return SessionState(Path(cwd_raw), state.variables)
+            return SessionState(fallback, state.variables)
+        return state
+
+    def set_executing(self, executing: bool) -> None:
+        self.executing_history.append(executing)
+
+    def take_cancel_request(self) -> bool:
+        return False
 
     def prompt(self, message: str) -> str:
         self.prompts.append(message)
@@ -282,4 +333,40 @@ class ScriptedPromptDriver:
             raise EOFError from exc
         if isinstance(nxt, BaseException):
             raise nxt
+        if self._on_step is not None:
+            self._on_step(nxt)
         return nxt
+
+    def prompt_command(
+        self,
+        session: MatlabSession,
+        accept_state: Callable[[SessionState], None],
+        *,
+        on_inspect: Callable[[str], None] | None = None,
+    ) -> str:
+        del session, accept_state, on_inspect
+        return self.prompt(">> ")
+
+    def handle_meta_command(self, line: str, cwd: Path) -> bool:
+        del line, cwd
+        return False
+
+    def confirm_exit(self) -> bool:
+        return self._confirm_exit_result
+
+    def write_help(self) -> None:
+        self.help_written = True
+        self.output_stream.write("Panel commands:\n  .open <path>\n  .save\n  .close\n")
+
+    def clear_output(self) -> None:
+        self.cleared_count += 1
+        if self._clear_screen is not None:
+            self._clear_screen()
+        else:
+            from matlab_shell.meta import CLEAR_SCREEN_SEQUENCE
+
+            self.output_stream.write(CLEAR_SCREEN_SEQUENCE)
+            self.output_stream.flush()
+
+    def cancel_pending(self) -> None:
+        self.cancelled_pending = True

@@ -2,7 +2,7 @@
 $ErrorActionPreference = "Stop"
 
 $Repo = if ($env:MATLAB_SHELL_REPO) { $env:MATLAB_SHELL_REPO } else { "muzijin701/matlab-shell" }
-$InstallDir = if ($env:MATLAB_SHELL_INSTALL_DIR) { $env:MATLAB_SHELL_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "matlab-shell\bin" }
+$InstallDir = if ($env:MATLAB_SHELL_INSTALL_DIR) { $env:MATLAB_SHELL_INSTALL_DIR } else { Join-Path $env:LOCALAPPDATA "Programs\matlab-shell" }
 $LocalArchive = $env:MATLAB_SHELL_ARCHIVE
 $NoModifyPath = $env:MATLAB_SHELL_NO_MODIFY_PATH -eq "1"
 
@@ -63,29 +63,69 @@ try {
     Write-Host "Extracting archive..."
     Expand-Archive -Path $ArchivePath -DestinationPath $ExtractDir -Force
 
-    if (-not (Test-Path (Join-Path $ExtractDir "msh.exe"))) {
-        throw "Archive verification failed: msh.exe not found in extracted package."
+    $BundledDataDir = Join-Path $ExtractDir "data"
+    if (Test-Path -LiteralPath $BundledDataDir) {
+        Remove-Item -LiteralPath $BundledDataDir -Recurse -Force
     }
 
-    $AllowedEntries = @("msh.exe", "matlab-shell.exe", "msh", "matlab-shell", "_internal", ".matlab-shell-install")
-    if (Test-Path $InstallDir) {
-        if (-not (Test-Path $InstallDir -PathType Container)) {
-            throw "Install path '$InstallDir' exists and is not a directory."
+    foreach ($Executable in @("msh.exe", "matlab-shell.exe")) {
+        if (-not (Test-Path -LiteralPath (Join-Path $ExtractDir $Executable) -PathType Leaf)) {
+            throw "Archive verification failed: $Executable not found in extracted package."
         }
-        foreach ($item in (Get-ChildItem -Force -Path $InstallDir)) {
-            if ($AllowedEntries -notcontains $item.Name.ToLowerInvariant()) {
-                throw "Refusing to overwrite non-empty directory '$InstallDir' containing unrelated entry '$($item.Name)'. Use a dedicated subdirectory such as '$env:LOCALAPPDATA\matlab-shell\bin'."
+    }
+
+    $Target = [System.IO.DirectoryInfo]($ExecutionContext.SessionState.Path.GetUnresolvedProviderPathFromPSPath($InstallDir))
+    if (-not $Target.Parent) {
+        throw "Use a dedicated installation subdirectory instead of the root directory."
+    }
+    $InstallDir = Join-Path $Target.Parent.FullName $Target.Name
+    $BackupDir = $null
+    $AllowedEntries = @("msh.exe", "matlab-shell.exe", "msh", "matlab-shell", "_internal", ".matlab-shell-install")
+    if (Test-Path -LiteralPath $InstallDir) {
+        $Existing = Get-Item -LiteralPath $InstallDir -Force
+        if (-not $Existing.PSIsContainer -or ($Existing.Attributes -band [System.IO.FileAttributes]::ReparsePoint)) {
+            throw "Install path '$InstallDir' must be a directory that is not a link."
+        }
+        foreach ($item in (Get-ChildItem -Force -LiteralPath $InstallDir)) {
+            if ($AllowedEntries -notcontains $item.Name) {
+                throw "Refusing to overwrite directory '$InstallDir' containing unrelated entry '$($item.Name)'. Use a dedicated subdirectory."
             }
         }
-        Remove-Item -Path $InstallDir -Recurse -Force
+        $BackupDir = "$InstallDir.bak-$([Guid]::NewGuid().ToString('N').Substring(0, 8))"
+        [System.IO.Directory]::Move($InstallDir, $BackupDir)
     }
 
     Write-Host "Installing to $InstallDir..."
-    New-Item -ItemType Directory -Force -Path $InstallDir | Out-Null
-    Get-ChildItem -Force -Path $ExtractDir | Copy-Item -Destination $InstallDir -Recurse -Force
-    $MarkerPath = Join-Path $InstallDir ".matlab-shell-install"
-    if (-not (Test-Path $MarkerPath)) {
-        Set-Content -Path $MarkerPath -Value "matlab-shell" -Encoding UTF8
+    $CreatedInstallDir = $false
+    try {
+        New-Item -ItemType Directory -Path $InstallDir | Out-Null
+        $CreatedInstallDir = $true
+        foreach ($item in (Get-ChildItem -Force -LiteralPath $ExtractDir)) {
+            Copy-Item -LiteralPath $item.FullName -Destination $InstallDir -Recurse -Force
+        }
+        $MarkerPath = Join-Path $InstallDir ".matlab-shell-install"
+        if (-not (Test-Path -LiteralPath $MarkerPath)) {
+            Set-Content -LiteralPath $MarkerPath -Value "matlab-shell" -Encoding UTF8
+        }
+        $MshExe = Join-Path $InstallDir "msh.exe"
+        if (-not (Test-Path -LiteralPath $MshExe -PathType Leaf)) {
+            throw "Installation verification failed: $MshExe not found."
+        }
+    } catch {
+        try {
+            if ($CreatedInstallDir) {
+                Remove-Item -LiteralPath $InstallDir -Recurse -Force
+            }
+            if ($BackupDir) {
+                [System.IO.Directory]::Move($BackupDir, $InstallDir)
+            }
+        } catch {
+            throw "Installation rollback failed for '$InstallDir' (backup: '$BackupDir'): $($_.Exception.Message)"
+        }
+        throw
+    }
+    if ($BackupDir) {
+        Remove-Item -LiteralPath $BackupDir -Recurse -Force
     }
 
     if (-not $NoModifyPath) {
@@ -102,15 +142,12 @@ try {
         }
     }
 
-    $MshExe = Join-Path $InstallDir "msh.exe"
-    if (-not (Test-Path $MshExe)) {
-        throw "Installation verification failed: $MshExe not found."
-    }
-
     Write-Host "Installed matlab-shell successfully!"
-    Write-Host "Run: `"$MshExe`" --version"
+    Write-Host "Program directory: $InstallDir"
+    Write-Host "Data directory:    $HOME\.matlab-shell"
+    Write-Host ('Run: msh (or & "{0}" --version)' -f $MshExe)
 } finally {
-    if (Test-Path $TempDir) {
-        Remove-Item -Path $TempDir -Recurse -Force -ErrorAction SilentlyContinue
+    if (Test-Path -LiteralPath $TempDir) {
+        Remove-Item -LiteralPath $TempDir -Recurse -Force -ErrorAction SilentlyContinue
     }
 }

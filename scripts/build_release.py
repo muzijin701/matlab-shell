@@ -82,7 +82,7 @@ a = Analysis(
     pathex=[{src_path!r}],
     binaries=[],
     datas=[],
-    hiddenimports=['matlab_shell.tui', *collect_submodules('pygments.lexers')],
+    hiddenimports=['matlab_shell.tui', 'matlab_shell.logs', *collect_submodules('pygments.lexers')],
     hookspath=[],
     hooksconfig={{}},
     runtime_hooks=[],
@@ -148,6 +148,7 @@ coll = COLLECT(
     )
 
     bundle_dir = stage_dir / bundle_name
+    (bundle_dir / "data").mkdir(exist_ok=True)
     (bundle_dir / ".matlab-shell-install").write_text(
         f"matlab-shell {version}\n",
         encoding="utf-8",
@@ -155,9 +156,10 @@ coll = COLLECT(
     if platform.system() == "Windows":
         archive_path = dist_dir / f"{bundle_name}.zip"
         with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
+            zf.writestr(zipfile.ZipInfo("data/"), "")
             for item in sorted(bundle_dir.rglob("*")):
                 if item.is_file():
-                    zf.write(item, arcname=item.relative_to(bundle_dir))
+                    zf.write(item, arcname=item.relative_to(bundle_dir).as_posix())
     else:
         archive_path = dist_dir / f"{bundle_name}.tar.gz"
         with tarfile.open(archive_path, "w:gz") as tf:

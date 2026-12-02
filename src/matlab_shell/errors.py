@@ -41,7 +41,7 @@ class MatlabExecutionError(MatlabShellError):
 
 
 class MatlabConfigError(MatlabShellError):
-    """Raised when user configuration (`config.toml`) is malformed or invalid."""
+    """Raised when Data Directory resolution or `config.json` validation fails."""
 
 
 def strip_matlab_comments_and_strings(code: str) -> str:

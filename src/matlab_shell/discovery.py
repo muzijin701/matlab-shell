@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 import os
 import platform
 import re
@@ -12,6 +13,8 @@ from dataclasses import dataclass
 from pathlib import Path
 
 from matlab_shell.errors import MatlabDiscoveryError
+
+logger = logging.getLogger(__name__)
 
 MIN_SUPPORTED_RELEASE: tuple[int, int] = (2023, 2)
 MIN_SUPPORTED_RELEASE_NAME = "R2023b"
@@ -213,21 +216,27 @@ def discover_matlab(
 
     # 1. --matlab-root CLI flag
     if cli_root is not None and str(cli_root).strip():
-        return _build_explicit_installation(cli_root, source="cli", arch=resolved_arch)
+        inst = _build_explicit_installation(cli_root, source="cli", arch=resolved_arch)
+        logger.info("Discovered MATLAB %s at %s (source=%s)", inst.release or "unknown", inst.root, inst.source)
+        return inst
 
     # 2. Environment variables: MATLAB_SHELL_ROOT > MATLAB_ROOT
     for env_var in ("MATLAB_SHELL_ROOT", "MATLAB_ROOT"):
         val = env_map.get(env_var)
         if val and val.strip():
-            return _build_explicit_installation(
+            inst = _build_explicit_installation(
                 val.strip(),
                 source=f"env:{env_var}",
                 arch=resolved_arch,
             )
+            logger.info("Discovered MATLAB %s at %s (source=%s)", inst.release or "unknown", inst.root, inst.source)
+            return inst
 
-    # 3. Optional config.toml matlab_root
+    # 3. Optional config.json matlab.root
     if config_root is not None and str(config_root).strip():
-        return _build_explicit_installation(config_root, source="config", arch=resolved_arch)
+        inst = _build_explicit_installation(config_root, source="config", arch=resolved_arch)
+        logger.info("Discovered MATLAB %s at %s (source=%s)", inst.release or "unknown", inst.root, inst.source)
+        return inst
 
     rejected_old: list[str] = []
 
@@ -240,12 +249,14 @@ def discover_matlab(
             if valid:
                 release, version = read_version_info(inferred_root)
                 if is_supported_release(release):
-                    return MatlabInstallation(
+                    inst = MatlabInstallation(
                         root=inferred_root,
                         release=release,
                         version=version,
                         source="path",
                     )
+                    logger.info("Discovered MATLAB %s at %s (source=%s)", inst.release or "unknown", inst.root, inst.source)
+                    return inst
                 rejected_old.append(f"{release} at {inferred_root} (from PATH)")
 
     # 5. OS default directories and Windows registry (newest supported release wins)
@@ -292,11 +303,14 @@ def discover_matlab(
             key=lambda item: parse_release_key(item.release) or (0, 0),
             reverse=True,
         )
-        return valid_installations[0]
+        inst = valid_installations[0]
+        logger.info("Discovered MATLAB %s at %s (source=%s)", inst.release or "unknown", inst.root, inst.source)
+        return inst
 
     details = ""
     if rejected_old:
         details = f" Ignored older unsupported releases: {'; '.join(rejected_old)}."
+    logger.error("MATLAB discovery failed (rejected_old=%d)", len(rejected_old))
     raise MatlabDiscoveryError(
         f"Could not find a supported MATLAB ({MIN_SUPPORTED_RELEASE_NAME}+) installation.{details} "
         "Pass --matlab-root <path> or set the MATLAB_SHELL_ROOT environment variable."

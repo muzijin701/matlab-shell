@@ -2,7 +2,7 @@
 set -eu
 
 REPO="${MATLAB_SHELL_REPO:-muzijin701/matlab-shell}"
-INSTALL_DIR="${MATLAB_SHELL_INSTALL_DIR:-$HOME/.local/share/matlab-shell/bin}"
+INSTALL_DIR="${MATLAB_SHELL_INSTALL_DIR:-$HOME/.local/share/matlab-shell}"
 BIN_DIR="${MATLAB_SHELL_BIN_DIR:-$HOME/.local/bin}"
 LOCAL_ARCHIVE="${MATLAB_SHELL_ARCHIVE:-}"
 NO_MODIFY_PATH="${MATLAB_SHELL_NO_MODIFY_PATH:-0}"
@@ -84,14 +84,38 @@ fi
 UNPACK_DIR="$TMP_DIR/unpacked"
 mkdir -p "$UNPACK_DIR"
 tar -xzf "$ARCHIVE_PATH" -C "$UNPACK_DIR"
-if [ ! -f "$UNPACK_DIR/msh" ]; then
-  echo "Error: Archive verification failed: msh executable not found." >&2
-  exit 1
-fi
+rm -rf "$UNPACK_DIR/data"
+for executable in msh matlab-shell; do
+  if [ ! -f "$UNPACK_DIR/$executable" ]; then
+    echo "Error: Archive verification failed: $executable executable not found." >&2
+    exit 1
+  fi
+done
+[ -f "$UNPACK_DIR/.matlab-shell-install" ] || printf '%s\n' "matlab-shell" > "$UNPACK_DIR/.matlab-shell-install"
 
-if [ -e "$INSTALL_DIR" ]; then
-  if [ ! -d "$INSTALL_DIR" ]; then
-    echo "Error: Install path '$INSTALL_DIR' exists and is not a directory." >&2
+INSTALL_NAME="$(basename -- "$INSTALL_DIR")"
+case "$INSTALL_NAME" in
+  /|.|..)
+    echo "Error: Use a dedicated installation subdirectory." >&2
+    exit 1
+    ;;
+esac
+PARENT_DIR="$(dirname -- "$INSTALL_DIR")"
+mkdir -p -- "$PARENT_DIR" "$BIN_DIR"
+PARENT_DIR="$(cd -- "$PARENT_DIR" && pwd -P)"
+INSTALL_DIR="${PARENT_DIR%/}/$INSTALL_NAME"
+
+for link in "$BIN_DIR/msh" "$BIN_DIR/matlab-shell"; do
+  if [ -d "$link" ] && [ ! -L "$link" ]; then
+    echo "Error: Cannot replace directory '$link' with a symlink." >&2
+    exit 1
+  fi
+done
+
+BACKUP_DIR=""
+if [ -e "$INSTALL_DIR" ] || [ -L "$INSTALL_DIR" ]; then
+  if [ ! -d "$INSTALL_DIR" ] || [ -L "$INSTALL_DIR" ]; then
+    echo "Error: Install path '$INSTALL_DIR' must be a directory that is not a link." >&2
     exit 1
   fi
   for entry in "$INSTALL_DIR"/* "$INSTALL_DIR"/.*; do
@@ -100,21 +124,48 @@ if [ -e "$INSTALL_DIR" ]; then
     case "$base" in
       .|..|msh|matlab-shell|_internal|.matlab-shell-install) ;;
       *)
-        echo "Error: Refusing to overwrite non-empty directory '$INSTALL_DIR' containing unrelated entry '$base'. Use a dedicated subdirectory." >&2
+        echo "Error: Refusing to overwrite directory '$INSTALL_DIR' containing unrelated entry '$base'. Use a dedicated subdirectory." >&2
         exit 1
         ;;
     esac
   done
-  rm -rf "$INSTALL_DIR"
+  BACKUP_DIR="${INSTALL_DIR}.bak.$$"
+  if [ -e "$BACKUP_DIR" ] || [ -L "$BACKUP_DIR" ] || ! mv "$INSTALL_DIR" "$BACKUP_DIR"; then
+    echo "Error: Could not move existing installation '$INSTALL_DIR' to '$BACKUP_DIR'." >&2
+    exit 1
+  fi
 fi
 
-mkdir -p "$INSTALL_DIR" "$BIN_DIR"
-cp -R "$UNPACK_DIR"/. "$INSTALL_DIR"/
-[ -f "$INSTALL_DIR/.matlab-shell-install" ] || printf '%s\n' "matlab-shell" > "$INSTALL_DIR/.matlab-shell-install"
-chmod +x "$INSTALL_DIR/msh" "$INSTALL_DIR/matlab-shell"
+INSTALL_CREATED=0
+restore_backup() {
+  if [ "$INSTALL_CREATED" = "1" ]; then
+    rm -rf "$INSTALL_DIR" || return 1
+  fi
+  if [ -n "$BACKUP_DIR" ]; then
+    if [ -e "$INSTALL_DIR" ] || [ -L "$INSTALL_DIR" ]; then
+      return 1
+    fi
+    mv "$BACKUP_DIR" "$INSTALL_DIR" || return 1
+  fi
+}
 
-ln -sf "$INSTALL_DIR/msh" "$BIN_DIR/msh"
-ln -sf "$INSTALL_DIR/matlab-shell" "$BIN_DIR/matlab-shell"
+if mkdir "$INSTALL_DIR"; then
+  INSTALL_CREATED=1
+fi
+if [ "$INSTALL_CREATED" = "0" ] ||
+   ! cp -R "$UNPACK_DIR"/. "$INSTALL_DIR"/ ||
+   ! chmod +x "$INSTALL_DIR/msh" "$INSTALL_DIR/matlab-shell" ||
+   ! ln -snf "$INSTALL_DIR/msh" "$BIN_DIR/msh" ||
+   ! ln -snf "$INSTALL_DIR/matlab-shell" "$BIN_DIR/matlab-shell"; then
+  echo "Error: Failed to install into '$INSTALL_DIR'." >&2
+  if ! restore_backup; then
+    echo "Error: Could not restore '$INSTALL_DIR'. Backup directory: '$BACKUP_DIR'." >&2
+  fi
+  exit 1
+fi
+if [ -n "$BACKUP_DIR" ]; then
+  rm -rf "$BACKUP_DIR"
+fi
 
 if [ "$NO_MODIFY_PATH" != "1" ]; then
   case ":${PATH}:" in
@@ -125,4 +176,7 @@ if [ "$NO_MODIFY_PATH" != "1" ]; then
   esac
 fi
 
-echo "Installed matlab-shell successfully! Run: $BIN_DIR/msh --version"
+echo "Installed matlab-shell successfully!"
+echo "Program directory: $INSTALL_DIR"
+echo "Data directory:    $HOME/.matlab-shell"
+echo "Run: $BIN_DIR/msh --version"

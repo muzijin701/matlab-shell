@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import importlib
 import io
+import logging
 import os
 import platform
 import re
 import sys
+import time
 from pathlib import Path
 from typing import Any, Protocol, TextIO
 
@@ -20,6 +22,7 @@ from matlab_shell.session_state import (
     parse_workspace_snapshot_json,
 )
 
+logger = logging.getLogger(__name__)
 _DLL_DIRECTORY_HANDLES: list[Any] = []
 _MATLAB_IDENTIFIER = re.compile(r"^[A-Za-z][A-Za-z0-9_]*$")
 
@@ -180,10 +183,14 @@ def load_matlab_engine_module(installation: MatlabInstallation) -> Any:
     _prepend_sys_path(extern_bin_dir)
     _register_windows_dll_dirs([bin_dir, extern_bin_dir])
 
+    started = time.monotonic()
     try:
-        return importlib.import_module("matlab.engine")
+        module = importlib.import_module("matlab.engine")
+        logger.info("Loaded matlab.engine from %s in %.3fs", root, time.monotonic() - started)
+        return module
     except Exception as exc:
         py_ver = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+        logger.exception("Failed to load matlab.engine from %s (Python %s)", root, py_ver)
         raise MatlabLoadError(
             f"Failed to load MATLAB Python engine from {root} (Python {py_ver}): {exc}"
         ) from exc
@@ -453,13 +460,14 @@ class RealMatlabSession:
         if self._closed:
             return
         self._closed = True
+        logger.info("Closing %s session", "shared" if self._is_shared else "managed")
         try:
             if self._is_shared:
                 self._eng.exit()
             else:
                 self._eng.quit()
-        except Exception:
-            pass
+        except Exception as exc:
+            logger.warning("Failed to close MATLAB session cleanly: %s", exc)
 
 
 class RealSessionBackend:
@@ -473,10 +481,13 @@ class RealSessionBackend:
     ) -> MatlabSession:
         engine_mod = load_matlab_engine_module(installation)
         option = "-nodesktop -noFigureWindows" if no_figure else "-nodesktop"
+        started = time.monotonic()
         try:
             eng = engine_mod.start_matlab(option)
         except Exception as exc:
+            logger.exception("Failed to start managed MATLAB session from %s", installation.root)
             raise MatlabLoadError(f"Failed to start MATLAB session from {installation.root}: {exc}") from exc
+        logger.info("Started managed MATLAB session in %.3fs (no_figure=%s)", time.monotonic() - started, no_figure)
         return RealMatlabSession(
             eng,
             installation=installation,
@@ -486,7 +497,9 @@ class RealSessionBackend:
 
     def find_shared(self, installation: MatlabInstallation) -> tuple[str, ...]:
         engine_mod = load_matlab_engine_module(installation)
-        return tuple(engine_mod.find_matlab())
+        sessions = tuple(engine_mod.find_matlab())
+        logger.debug("Found %d shared MATLAB session(s)", len(sessions))
+        return sessions
 
     def attach_shared(
         self,
@@ -494,10 +507,13 @@ class RealSessionBackend:
         name: str | None = None,
     ) -> MatlabSession:
         engine_mod = load_matlab_engine_module(installation)
+        started = time.monotonic()
         try:
             eng = engine_mod.connect_matlab() if name is None else engine_mod.connect_matlab(name)
         except Exception as exc:
+            logger.exception("Failed to attach to shared MATLAB session")
             raise MatlabLoadError(f"Failed to attach to shared MATLAB session: {exc}") from exc
+        logger.info("Attached to shared MATLAB session (%s) in %.3fs", name or "default", time.monotonic() - started)
         return RealMatlabSession(
             eng,
             installation=installation,

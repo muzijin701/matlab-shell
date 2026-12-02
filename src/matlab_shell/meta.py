@@ -13,6 +13,7 @@ from typing import Literal, TextIO
 from matlab_shell.backend import MatlabSession, SessionBackend
 from matlab_shell.discovery import MatlabInstallation
 from matlab_shell.errors import MatlabShellError
+from matlab_shell.paths import DataLocation
 
 _META_CMD_RE = re.compile(r"^\s*\.[A-Za-z]")
 CLEAR_SCREEN_SEQUENCE = "\x1b[2J\x1b[3J\x1b[1;1H"
@@ -145,6 +146,7 @@ def dispatch_meta_command(
     stderr: TextIO,
     choose_shared: Callable[[tuple[str, ...]], str] | None = None,
     include_tips: bool = True,
+    data_location: DataLocation | None = None,
 ) -> MetaCommandResult:
     """Execute a `.`-prefixed Meta-Command."""
     try:
@@ -246,7 +248,7 @@ def dispatch_meta_command(
             if session.is_shared and session.session_name
             else ("Shared Session" if session.is_shared else "Managed Session")
         )
-        stdout.write(
+        lines = (
             f"MATLAB Root:   {installation.root}\n"
             f"Release:       {installation.release or 'unknown'}\n"
             f"Version:       {installation.version or 'unknown'}\n"
@@ -254,6 +256,13 @@ def dispatch_meta_command(
             f"Session Type:  {session_kind}\n"
             f"Session CWD:   {cwd}\n"
         )
+        if data_location is not None:
+            lines += (
+                f"Data Dir:      {data_location.root} ({data_location.source})\n"
+                f"Config:        {data_location.config_path}\n"
+                f"Log:           {data_location.app_log_path}\n"
+            )
+        stdout.write(lines)
         stdout.flush()
         return MetaCommandResult(action="continue")
 

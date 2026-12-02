@@ -11,7 +11,8 @@
 ### 1. Requirements
 
 - A local licensed **MATLAB R2023b or later** installation (verified on **Windows + R2026a**; other releases and macOS / Linux are experimental).
-- **No Python installation required** when using the standalone package or installer scripts. Source / Python toolchain installs must match your MATLAB release: **R2023b–R2024a** supports up to Python **3.11**, **R2024b–R2025b** up to **3.12**, and **R2026a** supports **3.11–3.13** (**3.11** is recommended across all releases).
+- **No Python installation required** when using the standalone package or installer scripts. Source development and execution must match your MATLAB release: **R2023b–R2024a** supports up to Python **3.11**, **R2024b–R2025b** up to **3.12**, and **R2026a** supports **3.11–3.13** (**3.11** is recommended across all releases).
+- `msh` runs the interactive terminal UI only and requires a real terminal (TTY). For non-interactive scripts, use MATLAB's built-in `matlab -batch`.
 
 ### 2. Install
 
@@ -37,11 +38,12 @@
     ```
   > If you set a custom `MATLAB_SHELL_INSTALL_DIR`, that directory must be empty or contain only a previous `matlab-shell` install; otherwise the installer aborts without deleting anything.
 - **Manual Archive**: Download an archive from [Releases](https://github.com/muzijin701/matlab-shell/releases) (`windows-x86_64`, `linux-x86_64`, `macos-arm64`), extract it, and add the folder to `PATH`.
-- **Python Toolchain**:
+- **Run from Source** (for developers or platforms without a prebuilt archive):
   ```powershell
-  uv tool install --python 3.11 git+https://github.com/muzijin701/matlab-shell.git
-  # or
-  pipx install --python 3.11 git+https://github.com/muzijin701/matlab-shell.git
+  git clone https://github.com/muzijin701/matlab-shell.git
+  cd matlab-shell
+  uv sync
+  uv run msh
   ```
 
 ### 3. Verify
@@ -103,14 +105,12 @@ With the editor open, the Command Area usually occupies 8–16 rows and scrolls 
 | Goal | Example | Behavior |
 |---|---|---|
 | Open interactive UI | `msh` | Starts MATLAB synced to your current terminal folder |
-| Run a script and exit | `msh demo.m` | Prints output to `stdout`; great for scripts |
-| Run one expression and exit | `msh -c "disp(1 + 1)"` | Ideal for automation and piping (e.g. `> out.txt`) |
-| Run a script then stay interactive | `msh -i demo.m` | Keeps variables open in the terminal UI |
 | Connect to an open MATLAB | `msh --attach` | Attaches to MATLAB Desktop without cold-start delay |
+| Connect and sync the working folder | `msh --attach MySession --cd` | Changes MATLAB's working folder to the terminal folder |
 | Override MATLAB folder | `msh --matlab-root "C:\Program Files\MATLAB\R2026a"` | Uses the specified MATLAB installation |
 | Toggle Figure windows | `msh --no-figure` / `msh --figure` | Suppresses or enables native Figure popups |
 
-> Note: Interactive mode requires a real terminal (TTY). In scripts, pipes, or CI, use `msh demo.m` or `msh -c "..."`.
+> Note: `msh` supports interactive terminals only. For non-interactive scripts or pipelines, use MATLAB's built-in `matlab -batch`.
 
 ---
 
@@ -147,44 +147,49 @@ Type `.`-prefixed commands at `>>` to control the shell and panes:
 | `.vars` | Print a summary of Workspace variables (`whos`) |
 | `.sessions` | List available shared MATLAB sessions |
 | `.attach [name]` | Switch to a shared MATLAB session |
-| `.info` | Show MATLAB root path, release, version, and working folder |
+| `.info` | Show MATLAB root, release, version, working folder, and Data/Config/Log paths |
 | `.exit` | Exit `msh` (or detach from a shared session) |
 
 ---
 
-## 6. Optional Configuration
+## 6. Data Directory & Configuration
 
-Works out of the box with zero configuration. To save defaults, create `config.toml` at:
+Works out of the box. `matlab-shell` separates its read-only **Program Directory** from the **Data Directory**, creating `config.json` and Command History on first launch. Standalone archives ship an empty `data/` folder (**Portable Mode**); package managers and installers (Windows default `%LOCALAPPDATA%\Programs\matlab-shell`, macOS / Linux default `~/.local/share/matlab-shell` with symlinks in `~/.local/bin`) strip `data/` and store user data in `~/.matlab-shell` (Windows: `%USERPROFILE%\.matlab-shell`). If `data/` is not writable, the home directory is used; source checkouts can also create `<repo_root>/data/` to test Portable Mode.
 
-- **Windows**: `%APPDATA%\matlab-shell\config.toml`
-- **macOS**: `~/Library/Application Support/matlab-shell/config.toml`
-- **Linux**: `${XDG_CONFIG_HOME:-~/.config}/matlab-shell/config.toml`
+> Upgrading from `<= 0.2.1`: legacy `config.toml`, `appearance.json`, and old OS standard folders (`%APPDATA%\matlab-shell`, `%LOCALAPPDATA%\matlab-shell`, `~/Library/Application Support/matlab-shell`, `~/.config/matlab-shell`, `~/.local/share/matlab-shell`) are **not** migrated automatically. On Windows, if you previously used the old `install.ps1`, manually remove `%LOCALAPPDATA%\matlab-shell\bin` from User `PATH` and delete the old folder after upgrading.
 
-```toml
-# Explicit MATLAB installation folder
-matlab_root = "C:\\Program Files\\MATLAB\\R2026a"
+All fields are optional. Changing the UI theme saves it automatically:
 
-# Command Area key mode: "emacs" (default) or "vi" (Editor Pane is always modeless)
-editing_mode = "emacs"
-
-# Suppress native Figure windows by default (override per-run with --figure)
-no_figure = false
-
-# Appearance theme: "system" (follow OS, default), "light", or "dark"
-theme = "system"
+```json
+{
+  "version": 1,
+  "matlab": {
+    "root": "C:\\Program Files\\MATLAB\\R2026a",
+    "no_figure": false
+  },
+  "ui": {
+    "theme": "system",
+    "editing_mode": "emacs"
+  },
+  "logging": {
+    "level": "info"
+  }
+}
 ```
 
-MATLAB discovery order: `--matlab-root` > `MATLAB_SHELL_ROOT` / `MATLAB_ROOT` > `config.toml` > `PATH` > OS default folders / Windows Registry (newest supported release wins).
+MATLAB discovery order: `--matlab-root` > `MATLAB_SHELL_ROOT` / `MATLAB_ROOT` > `config.json` > `PATH` > OS default folders / Windows Registry (newest supported release wins). If `config.json` is corrupt or uses an unsupported version, startup reports an error without overwriting it. The old `config.toml` and `appearance.json` are not migrated automatically.
+
+Diagnostic logs are written to `logs/app.log` inside the Data Directory. At 1 MiB, the log rotates to `app.log.prev`. Logs do not go to stdout or stderr and do not record MATLAB code, evaluation output, Workspace values, or Editor Pane contents. Set `logging.level` in the config or `MATLAB_SHELL_LOG_LEVEL` to `debug`, `info`, `warning`, or `error`.
 
 ---
 
 ## 7. Troubleshooting
 
 - **MATLAB not found or unsupported release?**
-  Make sure **MATLAB R2023b or newer** is installed. If it is in a custom folder not on `PATH`, set `--matlab-root`, `MATLAB_SHELL_ROOT`, or `config.toml`.
+  Make sure **MATLAB R2023b or newer** is installed. If it is in a custom folder not on `PATH`, set `--matlab-root`, `MATLAB_SHELL_ROOT`, or `config.json`.
 - **Why don't `input()` and `keyboard` work interactively?**
   The underlying engine has no interactive console stdin stream. Use `disp`/`fprintf` or inspect variables directly in the Workspace/Command panes, and pass parameters as function arguments or workspace variables instead of `input()`.
 - **Why doesn't `clc` inside a `.m` script or MATLAB Desktop clear `msh`?**
   Only standalone `clc` entered at the `msh` prompt clears the terminal Command Area (and forwards `clc` to MATLAB Desktop in shared sessions); `clc` inside `.m` scripts or typed in MATLAB Desktop does not clear the terminal.
 - **How do I stop `plot()` from popping up windows?**
-  Launch with `msh --no-figure` or set `no_figure = true` in `config.toml`, and pass `--figure` whenever you want plots visible for a single run.
+  Launch with `msh --no-figure` or set `matlab.no_figure` to `true` in `config.json`, and pass `--figure` whenever you want plots visible for a single run.

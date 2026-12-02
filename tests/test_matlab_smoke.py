@@ -8,57 +8,24 @@ from pathlib import Path
 import pytest
 
 from matlab_shell.backend import RealSessionBackend
-from matlab_shell.cli import run_cli
 from matlab_shell.discovery import discover_matlab
 from matlab_shell.errors import UNSUPPORTED_INPUT_MESSAGE, UNSUPPORTED_KEYBOARD_MESSAGE
 from matlab_shell.meta import fetch_workspace_var_names
+from matlab_shell.paths import DataLocation
+from matlab_shell.repl import run_repl
 from matlab_shell.session_state import StateRequest, WorkspaceVariable
-from tests.fakes import ScriptedPromptDriver
-
-
-@pytest.mark.matlab
-def test_real_matlab_oneshot_command(tmp_path: Path) -> None:
-    installation = discover_matlab()
-    assert installation.root.is_dir()
-
-    out = io.StringIO()
-    err = io.StringIO()
-    code = run_cli(
-        ["-c", "disp(1 + 2)"],
-        cwd=tmp_path,
-        stdout=out,
-        stderr=err,
-    )
-
-    assert code == 0
-    assert "3" in out.getvalue()
-    assert "Starting MATLAB" in err.getvalue()
-    assert "Starting MATLAB" not in out.getvalue()
-
-
-@pytest.mark.matlab
-def test_real_matlab_oneshot_script(tmp_path: Path) -> None:
-    script = tmp_path / "smoke_demo.m"
-    script.write_text("fprintf('hello_from_script\\n');\n", encoding="utf-8")
-
-    out = io.StringIO()
-    err = io.StringIO()
-    code = run_cli(
-        [str(script)],
-        cwd=tmp_path,
-        stdout=out,
-        stderr=err,
-    )
-
-    assert code == 0
-    assert "hello_from_script" in out.getvalue()
+from tests.fakes import FakePanels
 
 
 @pytest.mark.matlab
 def test_real_matlab_interactive_repl_flow(tmp_path: Path) -> None:
+    installation = discover_matlab()
+    assert installation.root.is_dir()
+
     subdir = tmp_path / "sub_smoke"
     subdir.mkdir()
-    driver = ScriptedPromptDriver(
+    cleared: list[bool] = []
+    panels = FakePanels(
         [
             "x = 20;",
             "disp(x + 22)",
@@ -72,25 +39,22 @@ def test_real_matlab_interactive_repl_flow(tmp_path: Path) -> None:
             "keyboard",
             "y = input('n: ')",
             ".exit",
-        ]
-    )
-    cleared: list[bool] = []
-    out = io.StringIO()
-    err = io.StringIO()
-
-    code = run_cli(
-        [],
-        cwd=tmp_path,
-        stdout=out,
-        stderr=err,
-        prompt_driver=driver,
-        history_path=tmp_path / "history.txt",
-        config_path=tmp_path / "missing_config.toml",
+        ],
         clear_screen=lambda: cleared.append(True),
+    )
+    loc = DataLocation(root=tmp_path / "data", source="portable")
+
+    code = run_repl(
+        backend=RealSessionBackend(),
+        installation=installation,
+        cwd=tmp_path,
+        panels=panels,
+        no_figure=True,
+        data_location=loc,
     )
 
     assert code == 0
-    out_text = out.getvalue()
+    out_text = panels.output_stream.getvalue()
     assert "42" in out_text
     assert "10" in out_text
     assert "shell_ok" in out_text
@@ -98,7 +62,8 @@ def test_real_matlab_interactive_repl_flow(tmp_path: Path) -> None:
     assert "double" in out_text
     assert cleared == [True]
     assert f"Session CWD:   {subdir}" in out_text
-    err_text = err.getvalue()
+    assert f"Data Dir:      {loc.root} (portable)" in out_text
+    err_text = panels.status_stream.getvalue()
     assert UNSUPPORTED_KEYBOARD_MESSAGE in err_text
     assert UNSUPPORTED_INPUT_MESSAGE in err_text
     assert "matlab.internal.engine.input" not in err_text

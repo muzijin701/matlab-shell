@@ -1,86 +1,191 @@
-"""OS standard user data directory helpers for matlab-shell."""
+"""Two-tier Data Directory resolution and safe file helpers for matlab-shell."""
 
 from __future__ import annotations
 
 import os
-import platform
-from collections.abc import Mapping
+import secrets
+import stat
+import sys
+import time
+from dataclasses import dataclass
 from pathlib import Path
+from typing import Literal
+
+from matlab_shell.errors import MatlabConfigError
 
 APP_DIR_NAME = "matlab-shell"
+HOME_DATA_DIR_NAME = ".matlab-shell"
+CONFIG_FILENAME = "config.json"
+HISTORY_FILENAME = "history.txt"
+LOGS_DIR_NAME = "logs"
+APP_LOG_FILENAME = "app.log"
+
+REPLACE_ATTEMPTS = 4
+REPLACE_RETRY_SECONDS = 0.005
+
+DataSource = Literal["portable", "home"]
 
 
-def get_data_dir(
+@dataclass(frozen=True)
+class DataLocation:
+    """Resolved Data Directory and the selection tier that produced it."""
+
+    root: Path
+    source: DataSource
+
+    @property
+    def config_path(self) -> Path:
+        """Return the `config.json` path inside this Data Directory."""
+        return self.root / CONFIG_FILENAME
+
+    @property
+    def history_path(self) -> Path:
+        """Return the plain-text Command History path inside this Data Directory."""
+        return self.root / HISTORY_FILENAME
+
+    @property
+    def logs_dir(self) -> Path:
+        """Return the log directory path inside this Data Directory."""
+        return self.root / LOGS_DIR_NAME
+
+    @property
+    def app_log_path(self) -> Path:
+        """Return the primary rotating application log file path."""
+        return self.logs_dir / APP_LOG_FILENAME
+
+
+def is_unsafe_link(path: Path) -> bool:
+    """Return True if `path` exists as a symlink or Windows reparse point (junction)."""
+    try:
+        info = path.lstat()
+    except FileNotFoundError:
+        return False
+    except OSError:
+        return True
+    if stat.S_ISLNK(info.st_mode):
+        return True
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    if reparse_flag and (getattr(info, "st_file_attributes", 0) & reparse_flag):
+        return True
+    return False
+
+
+def open_nofollow(path: Path, flags: int, mode: int = 0o600) -> int:
+    """Open a regular file without following symlinks or Windows junctions."""
+    no_follow = getattr(os, "O_NOFOLLOW", 0)
+    if not no_follow and is_unsafe_link(path):
+        raise OSError(f"Refusing symlink or junction path: {path}")
+    fd = os.open(path, flags | no_follow, mode)
+    try:
+        if not no_follow:
+            info = path.lstat()
+            reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+            if (
+                not stat.S_ISREG(info.st_mode)
+                or (reparse_flag and (getattr(info, "st_file_attributes", 0) & reparse_flag))
+                or not os.path.samestat(info, os.fstat(fd))
+            ):
+                raise OSError(f"Refusing unsafe non-regular file: {path}")
+        else:
+            info = os.fstat(fd)
+            if not stat.S_ISREG(info.st_mode):
+                raise OSError(f"Refusing non-regular file: {path}")
+        return fd
+    except BaseException:
+        os.close(fd)
+        raise
+
+
+def replace_with_retry(source: Path | str, target: Path) -> None:
+    """Atomically replace `target` with `source`, tolerating brief Windows reader locks."""
+    for attempt in range(REPLACE_ATTEMPTS):
+        try:
+            os.replace(source, target)
+            return
+        except PermissionError:
+            if attempt + 1 == REPLACE_ATTEMPTS:
+                raise
+            time.sleep(REPLACE_RETRY_SECONDS * (attempt + 1))
+
+
+def _dir_writable(path: Path) -> bool:
+    probe = path / f".{APP_DIR_NAME}-write-probe-{os.getpid()}-{secrets.token_hex(4)}"
+    try:
+        fd = os.open(probe, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600)
+        os.close(fd)
+        probe.unlink()
+        return True
+    except OSError:
+        try:
+            probe.unlink(missing_ok=True)
+        except OSError:
+            pass
+        return False
+
+
+def _is_site_packages_path(path: Path) -> bool:
+    parts = {part.lower() for part in path.parts}
+    return "site-packages" in parts or "dist-packages" in parts
+
+
+def resolve_data_dir(
     *,
-    env: Mapping[str, str] | None = None,
-    system: str | None = None,
+    executable: Path | None = None,
+    frozen: bool | None = None,
     home: Path | None = None,
-) -> Path:
-    """Return the OS standard user data directory for matlab-shell."""
-    env_map = os.environ if env is None else env
-    sys_name = system or platform.system()
-    home_dir = Path.home() if home is None else home
+    project_root: Path | None = None,
+) -> DataLocation:
+    """Resolve the single Data Directory: portable `data/` -> `~/.matlab-shell`."""
+    is_frozen = bool(getattr(sys, "frozen", False)) if frozen is None else frozen
 
-    if sys_name == "Windows":
-        local_app_data = env_map.get("LOCALAPPDATA")
-        base = Path(local_app_data) if local_app_data else home_dir / "AppData" / "Local"
-        return base / APP_DIR_NAME
-    if sys_name == "Darwin":
-        return home_dir / "Library" / "Application Support" / APP_DIR_NAME
+    portable_base: Path | None = None
+    if is_frozen:
+        exe = Path(executable) if executable is not None else Path(sys.executable)
+        portable_base = exe.resolve().parent
+    else:
+        if project_root is not None:
+            if not _is_site_packages_path(project_root):
+                portable_base = project_root
+        else:
+            candidate_root = Path(__file__).resolve().parent.parent.parent
+            if not _is_site_packages_path(candidate_root) and (candidate_root / "pyproject.toml").is_file():
+                portable_base = candidate_root
 
-    xdg_data_home = env_map.get("XDG_DATA_HOME")
-    base = Path(xdg_data_home) if xdg_data_home else home_dir / ".local" / "share"
-    return base / APP_DIR_NAME
+    if portable_base is not None:
+        portable = portable_base / "data"
+        if not is_unsafe_link(portable) and portable.is_dir() and _dir_writable(portable):
+            return DataLocation(root=portable.resolve(), source="portable")
 
+    home_dir: Path | None
+    if home is not None:
+        home_dir = home
+    else:
+        try:
+            home_dir = Path.home()
+        except (RuntimeError, OSError):
+            home_dir = None
 
-def get_history_path(
-    *,
-    env: Mapping[str, str] | None = None,
-    system: str | None = None,
-    home: Path | None = None,
-) -> Path:
-    """Return the plain-text command history file path."""
-    return get_data_dir(env=env, system=system, home=home) / "history.txt"
+    if home_dir is not None:
+        home_candidate = home_dir / HOME_DATA_DIR_NAME
+        try:
+            home_candidate.lstat()
+            candidate_exists = True
+        except FileNotFoundError:
+            candidate_exists = False
+        except OSError:
+            candidate_exists = True
 
+        if candidate_exists:
+            if (
+                not is_unsafe_link(home_candidate)
+                and home_candidate.is_dir()
+                and _dir_writable(home_candidate)
+            ):
+                return DataLocation(root=home_candidate.resolve(), source="home")
+        elif not is_unsafe_link(home_dir) and home_dir.is_dir() and _dir_writable(home_dir):
+            return DataLocation(root=home_candidate.resolve(), source="home")
 
-def get_appearance_path(
-    *,
-    env: Mapping[str, str] | None = None,
-    system: str | None = None,
-    home: Path | None = None,
-) -> Path:
-    """Return the persisted UI appearance preference file path (`appearance.json`)."""
-    return get_data_dir(env=env, system=system, home=home) / "appearance.json"
-
-
-def get_config_dir(
-    *,
-    env: Mapping[str, str] | None = None,
-    system: str | None = None,
-    home: Path | None = None,
-) -> Path:
-    """Return the OS standard user configuration directory for matlab-shell."""
-    env_map = os.environ if env is None else env
-    sys_name = system or platform.system()
-    home_dir = Path.home() if home is None else home
-
-    if sys_name == "Windows":
-        app_data = env_map.get("APPDATA")
-        base = Path(app_data) if app_data else home_dir / "AppData" / "Roaming"
-        return base / APP_DIR_NAME
-    if sys_name == "Darwin":
-        return home_dir / "Library" / "Application Support" / APP_DIR_NAME
-
-    xdg_config_home = env_map.get("XDG_CONFIG_HOME")
-    base = Path(xdg_config_home) if xdg_config_home else home_dir / ".config"
-    return base / APP_DIR_NAME
-
-
-def get_config_path(
-    *,
-    env: Mapping[str, str] | None = None,
-    system: str | None = None,
-    home: Path | None = None,
-) -> Path:
-    """Return the optional user configuration file path (`config.toml`)."""
-    return get_config_dir(env=env, system=system, home=home) / "config.toml"
+    raise MatlabConfigError(
+        "Unable to locate a writable Data Directory "
+        f"(checked portable 'data/' next to the executable and '~/{HOME_DATA_DIR_NAME}')."
+    )

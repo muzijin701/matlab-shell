@@ -1,7 +1,7 @@
 [project]
 name = "matlab-shell"
-version = "0.2.1"
-description = "Interactive MATLAB CLI shell in your terminal"
+version = "0.3.0"
+description = "Interactive terminal MATLAB workspace (TUI)"
 readme = "README.md"
 license = "MIT"
 authors = [

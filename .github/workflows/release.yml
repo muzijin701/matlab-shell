@@ -5,11 +5,11 @@ on:
     tags:
       - "v*"
 
-permissions:
-  contents: write
-
 jobs:
   build:
+    permissions:
+      contents: read
+
     strategy:
       fail-fast: false
       matrix:
@@ -28,20 +28,30 @@ jobs:
       - name: Sync dependencies
         run: uv sync --locked
 
+      - name: Run Ruff
+        run: uv run ruff check .
+
       - name: Run tests
         run: uv run pytest -m "not matlab" -v
 
       - name: Build standalone release archive
         run: uv run python scripts/build_release.py
 
-      - name: Verify standalone CLI help
+      - name: Verify standalone release bundle
         shell: bash
         run: |
-          if [ "${{ runner.os }}" = "Windows" ]; then
-            ./dist/matlab-shell-*/msh.exe --version
-          else
-            ./dist/matlab-shell-*/msh --version
+          exe=""
+          if [ "$RUNNER_OS" = "Windows" ]; then
+            exe=".exe"
           fi
+          for bundle_dir in ./dist/matlab-shell-*/; do
+            test -d "$bundle_dir/data"
+            "$bundle_dir/msh$exe" --version
+            "$bundle_dir/msh$exe" --help
+            "$bundle_dir/matlab-shell$exe" --version
+            test ! -e "$bundle_dir/data/config.json"
+            test ! -e "$bundle_dir/data/logs"
+          done
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
@@ -55,6 +65,10 @@ jobs:
   publish:
     needs: build
     runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
 
     steps:
       - uses: actions/checkout@v4
@@ -71,6 +85,11 @@ jobs:
           find release-artifacts -type f \( -name '*.zip' -o -name '*.tar.gz' \) -exec cp {} release-files/ \;
           cat release-artifacts/*/SHA256SUMS.txt | sort -u > release-files/SHA256SUMS.txt
           cp install.ps1 install.sh release-files/
+
+      - name: Attest build provenance
+        uses: actions/attest-build-provenance@v2
+        with:
+          subject-path: release-files/*
 
       - name: Publish GitHub Release
         uses: softprops/action-gh-release@v2
