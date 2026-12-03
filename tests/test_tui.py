@@ -871,8 +871,10 @@ def test_command_multiline_prefix_and_micro_editor_shortcuts(tmp_path: Path) -> 
                 wait_until(lambda: panels.editor.text == "alpha\nbeta\nalpha\nalpha\n")
 
                 terminal.send_text("\x0b")  # Ctrl+K cuts current line ("alpha\n")
-                wait_until(lambda: panels.editor.text == "alpha\nbeta\nalpha\n")
-                assert clipboard.get_data().text == "alpha\n"
+                wait_until(
+                    lambda: panels.editor.text == "alpha\nbeta\nalpha\n"
+                    and clipboard.get_data().text == "alpha\n"
+                )
 
                 # Ctrl+Shift+Right selects word, Ctrl+D duplicates selection.
                 terminal.send_text("\x1b[1;5H")
