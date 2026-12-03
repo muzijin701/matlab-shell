@@ -8,49 +8,13 @@
 
 ## 1. Installation & Setup
 
-### 1. Requirements
+For a regular installation, follow the [README steps](../README.en.md#install). Run `msh --version` to check the command.
 
-- A local licensed **MATLAB R2023b or later** installation (verified on **Windows + R2026a**; other releases and macOS / Linux are experimental).
-- **No Python installation required** when using the standalone package or installer scripts. Source development and execution must match your MATLAB release: **R2023b–R2024a** supports up to Python **3.11**, **R2024b–R2025b** up to **3.12**, and **R2026a** supports **3.11–3.13** (**3.11** is recommended across all releases).
-- `msh` runs the interactive terminal UI only and requires a real terminal (TTY). For non-interactive scripts, use MATLAB's built-in `matlab -batch`.
+If you set `MATLAB_SHELL_INSTALL_DIR` for the one-line installer, choose an empty directory or an existing `matlab-shell` installation. The installer refuses to replace a directory containing unrelated files.
 
-### 2. Install
+### Run from source
 
-- **Package Managers (Recommended)**:
-  - **Windows (Scoop)**:
-    ```powershell
-    scoop bucket add muzijin701 https://github.com/muzijin701/scoop-bucket
-    scoop install muzijin701/matlab-shell
-    ```
-  - **macOS / Linux (Homebrew)**:
-    ```sh
-    brew tap muzijin701/tap
-    brew install matlab-shell
-    ```
-- **One-Line Install Scripts** (automatically verifies `SHA256SUMS.txt`):
-  - **Windows (PowerShell)**:
-    ```powershell
-    irm https://raw.githubusercontent.com/muzijin701/matlab-shell/main/install.ps1 | iex
-    ```
-  - **macOS / Linux**:
-    ```sh
-    curl -fsSL https://raw.githubusercontent.com/muzijin701/matlab-shell/main/install.sh | sh
-    ```
-  > If you set a custom `MATLAB_SHELL_INSTALL_DIR`, that directory must be empty or contain only a previous `matlab-shell` install; otherwise the installer aborts without deleting anything.
-- **Manual Archive**: Download an archive from [Releases](https://github.com/muzijin701/matlab-shell/releases) (`windows-x86_64`, `linux-x86_64`, `macos-arm64`), extract it, and add the folder to `PATH`.
-- **Run from Source** (for developers or platforms without a prebuilt archive):
-  ```powershell
-  git clone https://github.com/muzijin701/matlab-shell.git
-  cd matlab-shell
-  uv sync
-  uv run msh
-  ```
-
-### 3. Verify
-
-```powershell
-msh --version
-```
+If there is no release archive for your platform, see the [source setup instructions (Chinese)](development.md#开发环境).
 
 ---
 
@@ -156,7 +120,17 @@ Type `.`-prefixed commands at `>>` to control the shell and panes:
 
 Works out of the box. `matlab-shell` separates its read-only **Program Directory** from the **Data Directory**, creating `config.json` and Command History on first launch. Standalone archives ship an empty `data/` folder (**Portable Mode**); package managers and installers (Windows default `%LOCALAPPDATA%\Programs\matlab-shell`, macOS / Linux default `~/.local/share/matlab-shell` with symlinks in `~/.local/bin`) strip `data/` and store user data in `~/.matlab-shell` (Windows: `%USERPROFILE%\.matlab-shell`). The presence of `data/` locks the application to Portable Mode; if it is unsafe or not writable, startup fails rather than using the home directory. Source checkouts can also create `<repo_root>/data/` to test Portable Mode.
 
-> Upgrading from `<= 0.2.1`: legacy `config.toml`, `appearance.json`, and old OS standard folders (`%APPDATA%\matlab-shell`, `%LOCALAPPDATA%\matlab-shell`, `~/Library/Application Support/matlab-shell`, `~/.config/matlab-shell`, `~/.local/share/matlab-shell`) are **not** migrated automatically. On Windows, if you previously used the old `install.ps1`, manually remove `%LOCALAPPDATA%\matlab-shell\bin` from User `PATH` and delete the old folder after upgrading.
+### Upgrading older versions
+
+When upgrading from 0.2.1 or earlier, legacy `config.toml`, `appearance.json`, and data in the old OS folders are not migrated automatically. The old data may be in:
+
+- Windows: `%APPDATA%\matlab-shell` or `%LOCALAPPDATA%\matlab-shell`.
+- macOS: `~/Library/Application Support/matlab-shell`.
+- Linux: `~/.config/matlab-shell` or `~/.local/share/matlab-shell`.
+
+Keep the old folders. Use the example below to re-enter the settings you still need in the new `config.json` rather than overwriting it. If an old Windows script install still takes precedence, remove `%LOCALAPPDATA%\matlab-shell\bin` from your user `PATH`, open a new terminal, and check `msh --version`.
+
+### Configuration and logs
 
 All fields are optional. Changing the UI theme saves it automatically:
 
@@ -177,7 +151,7 @@ All fields are optional. Changing the UI theme saves it automatically:
 }
 ```
 
-MATLAB discovery order: `--matlab-root` > `MATLAB_SHELL_ROOT` / `MATLAB_ROOT` > `config.json` > `PATH` > OS default folders / Windows Registry (newest supported release wins). If `config.json` is corrupt or uses an unsupported version, startup reports an error without overwriting it. The old `config.toml` and `appearance.json` are not migrated automatically.
+MATLAB discovery order: `--matlab-root` > `MATLAB_SHELL_ROOT` / `MATLAB_ROOT` > `config.json` > `PATH` > OS default folders / Windows Registry (newest supported release wins). If `config.json` is corrupt or uses an unsupported version, startup reports an error without overwriting it.
 
 Diagnostic logs are written to `logs/app.log` inside the Data Directory. At 1 MiB, the log rotates to `app.log.prev`. Logs do not go to stdout or stderr and do not record MATLAB code, evaluation output, Workspace values, or Editor Pane contents. Set `logging.level` in the config or `MATLAB_SHELL_LOG_LEVEL` to `debug`, `info`, `warning`, or `error`.
 

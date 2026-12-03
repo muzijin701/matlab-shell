@@ -8,49 +8,13 @@
 
 ## 一、安装与验证
 
-### 1. 准备条件
+常规安装只需按 [README 的安装步骤](../README.md#安装) 操作。使用 `msh --version` 确认命令可用。
 
-- 电脑上已安装并激活 **MATLAB R2023b 或更高版本**（已在 **Windows + R2026a** 完成实测；其余版本与 macOS / Linux 为实验性支持）。
-- 使用下方安装包或脚本时**无需单独安装 Python**；仅从源码开发或运行时需要 Python：**R2023b–R2024a** 最高支持 **3.11**，**R2024b–R2025b** 最高支持 **3.12**，**R2026a** 支持 **3.11–3.13**（全版本统一推荐 **3.11**）。
-- `msh` 只运行交互式终端界面，需要真实终端（TTY）。非交互脚本请使用 MATLAB 自带的 `matlab -batch`。
+若通过 `MATLAB_SHELL_INSTALL_DIR` 自定义一键脚本的安装位置，请选择空目录或原有的 `matlab-shell` 安装目录。脚本不会覆盖含其他文件的目录。
 
-### 2. 选择一种方式安装
+### 从源码运行
 
-- **包管理器（推荐）**：
-  - **Windows (Scoop)**：
-    ```powershell
-    scoop bucket add muzijin701 https://github.com/muzijin701/scoop-bucket
-    scoop install muzijin701/matlab-shell
-    ```
-  - **macOS / Linux (Homebrew)**：
-    ```sh
-    brew tap muzijin701/tap
-    brew install matlab-shell
-    ```
-- **一键安装脚本**（自动下载并校验文件指纹）：
-  - **Windows (PowerShell)**：
-    ```powershell
-    irm https://raw.githubusercontent.com/muzijin701/matlab-shell/main/install.ps1 | iex
-    ```
-  - **macOS / Linux**：
-    ```sh
-    curl -fsSL https://raw.githubusercontent.com/muzijin701/matlab-shell/main/install.sh | sh
-    ```
-  > 若通过环境变量 `MATLAB_SHELL_INSTALL_DIR` 自定义安装目录，该目录必须为空或仅含旧版 `matlab-shell` 文件，否则脚本会拒绝覆盖以防误删其他文件。
-- **手动下载解压**：从 [Releases](https://github.com/muzijin701/matlab-shell/releases) 下载对应平台压缩包（提供 `windows-x86_64`、`linux-x86_64`、`macos-arm64`），解压后把目录加入 `PATH`。
-- **从源码运行**（适合开发者；无预构建包的平台可用此方式）：
-  ```powershell
-  git clone https://github.com/muzijin701/matlab-shell.git
-  cd matlab-shell
-  uv sync
-  uv run msh
-  ```
-
-### 3. 验证安装
-
-```powershell
-msh --version
-```
+没有对应发布包，或要从源码运行时，请按[开发说明](development.md#开发环境)操作。
 
 ---
 
@@ -154,9 +118,19 @@ msh --version
 
 ## 六、数据目录与配置（一般无需设置）
 
-开箱即用。`matlab-shell` 将只读的**程序目录**与**数据目录**分离，首次启动会在数据目录创建 `config.json` 和命令历史。独立压缩包内置空 `data/` 文件夹（**便携模式**）；包管理器和安装脚本（Windows 默认 `%LOCALAPPDATA%\Programs\matlab-shell`，macOS / Linux 默认 `~/.local/share/matlab-shell` 并软链至 `~/.local/bin`）会移除 `data/` 并统一使用 `~/.matlab-shell`（Windows：`%USERPROFILE%\.matlab-shell`）。只要程序目录旁存在 `data/` 就会锁定便携模式；若其不安全或不可写，程序会启动失败而不会回退用户目录。源码开发可在仓库根目录手动创建 `data/` 启用便携模式。
+开箱即用。`matlab-shell` 将只读的**程序目录**与**数据目录**分离，首次启动会在数据目录创建 `config.json` 和命令历史。独立压缩包内置空 `data/` 文件夹（**便携模式**）；包管理器和安装脚本会移除 `data/` 并使用 `~/.matlab-shell`（Windows：`%USERPROFILE%\.matlab-shell`）。一键脚本默认将程序装到 Windows 的 `%LOCALAPPDATA%\Programs\matlab-shell` 或 macOS / Linux 的 `~/.local/share/matlab-shell`，后者在 `~/.local/bin` 中创建命令链接。只要程序目录旁存在 `data/` 就会锁定便携模式；若其不安全或不可写，程序会启动失败而不会回退用户目录。源码开发可在仓库根目录手动创建 `data/` 启用便携模式。
 
-> 从 `0.2.1` 及更早版本升级：旧版 `config.toml`、`appearance.json` 以及旧系统标准目录（`%APPDATA%\matlab-shell`、`%LOCALAPPDATA%\matlab-shell`、`~/Library/Application Support/matlab-shell`、`~/.config/matlab-shell`、`~/.local/share/matlab-shell`）中的数据**不会自动迁移**。若此前在 Windows 使用旧版 `install.ps1` 安装，升级后请手动从用户 `PATH` 移除旧的 `%LOCALAPPDATA%\matlab-shell\bin` 并清理旧目录。
+### 升级旧版本
+
+从 0.2.1 或更早版本升级时，旧版 `config.toml`、`appearance.json` 和旧系统目录中的数据不会自动迁移。旧数据可能在：
+
+- Windows：`%APPDATA%\matlab-shell` 或 `%LOCALAPPDATA%\matlab-shell`。
+- macOS：`~/Library/Application Support/matlab-shell`。
+- Linux：`~/.config/matlab-shell` 或 `~/.local/share/matlab-shell`。
+
+请保留旧目录。参照下面的示例，把仍需要的设置手动填入新生成的 `config.json`，不要直接覆盖它。曾用 Windows 旧版脚本安装且终端仍打开旧版时，从用户 `PATH` 中移除 `%LOCALAPPDATA%\matlab-shell\bin`，再开新终端验证 `msh --version`。
+
+### 配置和日志
 
 配置项均可省略；切换界面主题时会自动保存：
 
@@ -177,7 +151,7 @@ msh --version
 }
 ```
 
-查找 MATLAB 的优先级为：`--matlab-root` 参数 > `MATLAB_SHELL_ROOT` / `MATLAB_ROOT` 环境变量 > `config.json` > `PATH` > 系统默认安装目录 / Windows 注册表（自动选最新可用版本）。`config.json` 损坏或版本不受支持时，程序会报错且不会覆盖文件；旧版 `config.toml` 和 `appearance.json` 不会自动迁移。
+查找 MATLAB 的优先级为：`--matlab-root` 参数 > `MATLAB_SHELL_ROOT` / `MATLAB_ROOT` 环境变量 > `config.json` > `PATH` > 系统默认安装目录 / Windows 注册表（自动选最新可用版本）。`config.json` 损坏或版本不受支持时，程序会报错且不会覆盖文件。
 
 诊断日志写入数据目录的 `logs/app.log`；文件达到 1 MiB 后会轮换为 `app.log.prev`。日志不会写入标准输出或错误输出，也不会记录 MATLAB 代码、执行结果、工作区变量值或编辑器文件内容。可在配置的 `logging.level` 或环境变量 `MATLAB_SHELL_LOG_LEVEL` 中设置 `debug`、`info`、`warning` 或 `error`。
 

@@ -73,7 +73,13 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [windows-latest, ubuntu-latest, macos-latest]
+        include:
+          - os: windows-2022
+            asset: windows-x86_64.zip
+          - os: ubuntu-24.04
+            asset: linux-x86_64.tar.gz
+          - os: macos-15
+            asset: macos-arm64.tar.gz
 
     runs-on: ${{ matrix.os }}
 
@@ -115,10 +121,21 @@ jobs:
             test ! -e "$bundle_dir/data/logs"
           done
 
+      - name: Smoke-test installation and upgrade
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.guard.outputs.tag }}
+          PLATFORM_ASSET: ${{ matrix.asset }}
+        run: |
+          version="${RELEASE_TAG#v}"
+          uv run --locked python scripts/verify_release.py smoke \
+            "dist/matlab-shell-${version}-${PLATFORM_ASSET}" "$version"
+
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: release-${{ matrix.os }}
+          if-no-files-found: error
           path: |
             dist/*.zip
             dist/*.tar.gz
@@ -142,12 +159,13 @@ jobs:
         with:
           path: release-artifacts
 
-      - name: Collect release files and merge checksums
+      - name: Verify platform release files and checksums
         shell: bash
+        env:
+          RELEASE_TAG: ${{ needs.guard.outputs.tag }}
         run: |
-          mkdir -p release-files
-          find release-artifacts -type f \( -name '*.zip' -o -name '*.tar.gz' \) -exec cp {} release-files/ \;
-          cat release-artifacts/*/SHA256SUMS.txt | sort -u > release-files/SHA256SUMS.txt
+          python3 scripts/verify_release.py collect \
+            "${RELEASE_TAG#v}" release-artifacts release-files
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v2

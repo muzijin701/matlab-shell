@@ -6,9 +6,11 @@ import hashlib
 import os
 import platform
 import shutil
+import stat
 import subprocess
 import sys
 import tarfile
+import tempfile
 import tomllib
 import zipfile
 from pathlib import Path
@@ -31,38 +33,78 @@ def _platform_tag() -> str:
     return f"{sys_name}-{arch}"
 
 
-def _write_sha256sums(dist_dir: Path, archive_path: Path, version: str) -> Path:
-    digest = hashlib.sha256(archive_path.read_bytes()).hexdigest()
+def _write_sha256sums(dist_dir: Path, archive_path: Path) -> Path:
+    with archive_path.open("rb") as archive:
+        digest = hashlib.file_digest(archive, "sha256").hexdigest()
     sums_path = dist_dir / "SHA256SUMS.txt"
-    prefix = f"matlab-shell-{version}-"
-    existing = []
-    if sums_path.is_file():
-        for line in sums_path.read_text(encoding="utf-8").splitlines():
-            parts = line.strip().split("  ", 1)
-            if len(parts) != 2:
-                continue
-            name = parts[1]
-            if name != archive_path.name and name.startswith(prefix) and (dist_dir / name).is_file():
-                existing.append(line.strip())
-    existing.append(f"{digest}  {archive_path.name}")
-    sums_path.write_text("\n".join(sorted(existing)) + "\n", encoding="utf-8")
+    sums_path.write_text(f"{digest}  {archive_path.name}\n", encoding="utf-8")
     return sums_path
 
 
-def build() -> Path:
-    version = _read_version()
-    tag = _platform_tag()
-    build_dir = ROOT / "build" / "release"
-    dist_dir = ROOT / "dist"
+def _linked(info: os.stat_result) -> bool:
+    reparse_flag = getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0)
+    return stat.S_ISLNK(info.st_mode) or bool(
+        getattr(info, "st_file_attributes", 0) & reparse_flag
+    )
+
+
+def _validate_old_dist(destination: Path) -> None:
+    info = destination.lstat()
+    if _linked(info) or not stat.S_ISDIR(info.st_mode):
+        raise ValueError(f"Build output must be a real directory: {destination}")
+
+    def check_data(data: Path) -> None:
+        try:
+            data_info = data.lstat()
+        except FileNotFoundError:
+            return
+        if _linked(data_info) or not stat.S_ISDIR(data_info.st_mode) or next(data.iterdir(), None):
+            raise ValueError(f"Preserving portable data; move it out of dist before building: {data}")
+
+    check_data(destination / "data")
+    for child in destination.iterdir():
+        child_info = child.lstat()
+        if _linked(child_info):
+            raise ValueError(f"Refusing to replace dist containing a link: {child}")
+        if child.name != "data" and stat.S_ISDIR(child_info.st_mode):
+            check_data(child / "data")
+
+
+def _publish_dist(staged: Path, destination: Path) -> None:
+    """Replace generated files only after a complete build; restore a previous dist on failure."""
+    if not os.path.lexists(destination):
+        staged.rename(destination)
+        return
+
+    _validate_old_dist(destination)
+    backup_root = Path(tempfile.mkdtemp(prefix=".dist-backup-", dir=destination.parent))
+    backup = backup_root / "previous"
+    try:
+        destination.rename(backup)
+    except BaseException:
+        backup_root.rmdir()
+        raise
+    try:
+        staged.rename(destination)
+    except BaseException:
+        try:
+            backup.rename(destination)
+        except OSError as rollback_error:
+            message = f"Could not restore {destination}; previous output: {backup}"
+            raise RuntimeError(message) from rollback_error
+        backup_root.rmdir()
+        raise
+    try:
+        shutil.rmtree(backup_root)
+    except OSError as error:
+        # New output is already installed. Keep and identify any backup left behind.
+        print(f"Warning: could not remove old build backup {backup_root}: {error}", file=sys.stderr)
+
+
+def _stage_bundle(version: str, tag: str, build_dir: Path, dist_dir: Path) -> Path:
     bundle_name = f"matlab-shell-{version}-{tag}"
     work_dir = build_dir / "work"
     stage_dir = build_dir / "stage"
-
-    for directory in (work_dir, stage_dir):
-        if directory.exists():
-            shutil.rmtree(directory)
-    build_dir.mkdir(parents=True, exist_ok=True)
-    dist_dir.mkdir(parents=True, exist_ok=True)
 
     entry_script = build_dir / "_entry.py"
     entry_script.write_text(
@@ -144,11 +186,17 @@ coll = COLLECT(
             str(spec_path),
         ],
         cwd=ROOT,
+        env={**os.environ, "PYINSTALLER_CONFIG_DIR": str(build_dir / "cache")},
         check=True,
     )
 
     bundle_dir = stage_dir / bundle_name
-    (bundle_dir / "data").mkdir(exist_ok=True)
+    suffix = ".exe" if platform.system() == "Windows" else ""
+    for name in ("matlab-shell", "msh"):
+        entry = bundle_dir / f"{name}{suffix}"
+        if not entry.is_file() or entry.stat().st_size == 0:
+            raise ValueError(f"Missing or empty bundle executable: {entry}")
+    (bundle_dir / "data").mkdir()
     (bundle_dir / ".matlab-shell-install").write_text(
         f"matlab-shell {version}\n",
         encoding="utf-8",
@@ -166,18 +214,30 @@ coll = COLLECT(
             for entry in sorted(bundle_dir.iterdir()):
                 tf.add(entry, arcname=entry.name)
 
-    # Keep an unzipped copy under dist/<bundle_name> for quick local verification
-    unzipped_dist = dist_dir / bundle_name
-    if unzipped_dist.exists():
-        shutil.rmtree(unzipped_dist)
-    shutil.copytree(bundle_dir, unzipped_dist)
-
-    sums_path = _write_sha256sums(dist_dir, archive_path, version)
-    print(f"Built archive: {archive_path}")
-    print(f"Unpacked dir:  {unzipped_dist}")
-    print(f"Checksums:     {sums_path}")
+    # Keep an unpacked copy beside the archive for local release checks.
+    shutil.move(bundle_dir, dist_dir / bundle_name)
+    _write_sha256sums(dist_dir, archive_path)
     return archive_path
 
+
+def build() -> Path:
+    version = _read_version()
+    tag = _platform_tag()
+    dist_dir = ROOT / "dist"
+    if os.path.lexists(dist_dir):
+        _validate_old_dist(dist_dir)
+    with tempfile.TemporaryDirectory(prefix=".dist-stage-", dir=dist_dir.parent) as temp:
+        stage = Path(temp)
+        pending = stage / "output"
+        pending.mkdir()
+        archive = _stage_bundle(version, tag, stage, pending)
+        _publish_dist(pending, dist_dir)
+
+    result = dist_dir / archive.name
+    print(f"Built archive: {result}")
+    print(f"Unpacked dir:  {dist_dir / f'matlab-shell-{version}-{tag}'}")
+    print(f"Checksums:     {dist_dir / 'SHA256SUMS.txt'}")
+    return result
 
 if __name__ == "__main__":
     os.chdir(ROOT)

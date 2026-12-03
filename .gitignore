@@ -11,4 +11,6 @@ wheels/
 
 # Local scratch
 .scratch/
+/.dist-stage-*/
+/.dist-backup-*/
 /data/

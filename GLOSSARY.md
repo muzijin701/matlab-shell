@@ -31,8 +31,18 @@ _Avoid_: App folder, working directory, portable root
 The single local root folder storing application configuration, **Command History**, and diagnostic logs, resolved via **Portable Mode** first and **Installed Mode** otherwise.
 _Avoid_: Config directory, cache directory, state directory
 
+**Release Archive**:
+The bundled program and runtime for one release and platform, shared by package managers, installer scripts, and manual downloads.
+_Avoid_: Separate installer package, separate portable package
+
+**Build Staging Directory（构建暂存目录）**:
+A private, temporary workspace for an in-progress build. Its files are not ready for distribution.
+
+**Build Output Directory（构建产物目录）**:
+The replaceable output of the last successful local build. It is not a **Data Directory**.
+
 **Portable Mode**:
-Self-contained storage mode enabled when a `data/` subfolder exists next to the **Program Directory** (default for unpacked GitHub Releases archives and opt-in for local source checkouts). Its presence locks the application to Portable Mode; if it is unsafe or unwritable, startup fails instead of falling back to **Installed Mode**.
+Self-contained storage mode enabled when the **Program Directory** contains a `data/` subfolder (default after unpacking a **Release Archive** and opt-in for local source checkouts). Its presence locks the application to Portable Mode; if it is unsafe or unwritable, startup fails instead of falling back to **Installed Mode**.
 _Avoid_: Green edition, single-folder mode
 
 **Installed Mode**:
