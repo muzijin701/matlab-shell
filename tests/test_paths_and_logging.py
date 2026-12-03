@@ -71,7 +71,7 @@ def test_resolve_data_dir_source_checkout_vs_site_packages(tmp_path: Path) -> No
     assert loc_site.root == (home_dir / ".matlab-shell").resolve()
 
 
-def test_resolve_data_dir_rejects_symlinks_and_unwritable_tiers(
+def test_resolve_data_dir_rejects_portable_symlink_without_falling_back(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -84,24 +84,49 @@ def test_resolve_data_dir_rejects_symlinks_and_unwritable_tiers(
     home_dir = tmp_path / "home"
     home_dir.mkdir()
 
-    # If portable data/ is a symlink (where OS permits creating symlinks), it must be skipped.
     portable_link = program_dir / "data"
     try:
         os.symlink(real_target, portable_link, target_is_directory=True)
     except (OSError, NotImplementedError):
         portable_link.mkdir()
-        monkeypatch.setattr(
-            "matlab_shell.paths.is_unsafe_link",
-            lambda p: p == portable_link or p == (home_dir / ".matlab-shell"),
-        )
-    else:
-        home_link = home_dir / ".matlab-shell"
-        os.symlink(real_target, home_link, target_is_directory=True)
-        with pytest.raises(MatlabConfigError, match="Unable to locate a writable Data Directory"):
-            resolve_data_dir(executable=exe, frozen=True, home=home_dir)
-        return
+        monkeypatch.setattr("matlab_shell.paths.is_unsafe_link", lambda p: p == portable_link)
 
-    with pytest.raises(MatlabConfigError, match="Unable to locate a writable Data Directory"):
+    (home_dir / ".matlab-shell").mkdir()
+    with pytest.raises(MatlabConfigError, match="refusing to fall back"):
+        resolve_data_dir(executable=exe, frozen=True, home=home_dir)
+
+
+def test_resolve_data_dir_rejects_regular_file_named_data(
+    tmp_path: Path,
+) -> None:
+    program_dir = tmp_path / "app"
+    program_dir.mkdir()
+    exe = program_dir / "msh"
+    exe.write_text("", encoding="utf-8")
+    (program_dir / "data").write_text("not a directory", encoding="utf-8")
+    home_dir = tmp_path / "home"
+    home_dir.mkdir()
+    (home_dir / ".matlab-shell").mkdir()
+
+    with pytest.raises(MatlabConfigError, match="refusing to fall back"):
+        resolve_data_dir(executable=exe, frozen=True, home=home_dir)
+
+
+def test_resolve_data_dir_rejects_unwritable_portable_dir_without_falling_back(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    program_dir = tmp_path / "app"
+    program_dir.mkdir()
+    exe = program_dir / "msh"
+    exe.write_text("", encoding="utf-8")
+    (program_dir / "data").mkdir()
+    home_dir = tmp_path / "home"
+    home_dir.mkdir()
+    (home_dir / ".matlab-shell").mkdir()
+    monkeypatch.setattr("matlab_shell.paths._dir_writable", lambda _path: False)
+
+    with pytest.raises(MatlabConfigError, match="refusing to fall back"):
         resolve_data_dir(executable=exe, frozen=True, home=home_dir)
 
 
@@ -192,7 +217,7 @@ def test_safe_rotating_handler_rejects_symlink_without_crashing(
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="chmod directory read-only check is POSIX-specific")
-def test_resolve_data_dir_skips_readonly_portable_dir_on_posix(tmp_path: Path) -> None:
+def test_resolve_data_dir_rejects_readonly_portable_dir_on_posix(tmp_path: Path) -> None:
     program_dir = tmp_path / "ro_app"
     program_dir.mkdir()
     exe = program_dir / "msh"
@@ -202,8 +227,9 @@ def test_resolve_data_dir_skips_readonly_portable_dir_on_posix(tmp_path: Path) -
     portable.chmod(0o555)
     home_dir = tmp_path / "home"
     home_dir.mkdir()
+    (home_dir / ".matlab-shell").mkdir()
     try:
-        loc = resolve_data_dir(executable=exe, frozen=True, home=home_dir)
-        assert loc.source == "home"
+        with pytest.raises(MatlabConfigError, match="refusing to fall back"):
+            resolve_data_dir(executable=exe, frozen=True, home=home_dir)
     finally:
         portable.chmod(0o755)

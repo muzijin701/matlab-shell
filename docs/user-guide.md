@@ -154,7 +154,7 @@ msh --version
 
 ## 六、数据目录与配置（一般无需设置）
 
-开箱即用。`matlab-shell` 将只读的**程序目录**与**数据目录**分离，首次启动会在数据目录创建 `config.json` 和命令历史。独立压缩包内置空 `data/` 文件夹（**便携模式**）；包管理器和安装脚本（Windows 默认 `%LOCALAPPDATA%\Programs\matlab-shell`，macOS / Linux 默认 `~/.local/share/matlab-shell` 并软链至 `~/.local/bin`）会移除 `data/` 并统一使用 `~/.matlab-shell`（Windows：`%USERPROFILE%\.matlab-shell`）。压缩包中的 `data/` 不可写时回退用户目录；源码开发可在仓库根目录手动创建 `data/` 启用便携模式。
+开箱即用。`matlab-shell` 将只读的**程序目录**与**数据目录**分离，首次启动会在数据目录创建 `config.json` 和命令历史。独立压缩包内置空 `data/` 文件夹（**便携模式**）；包管理器和安装脚本（Windows 默认 `%LOCALAPPDATA%\Programs\matlab-shell`，macOS / Linux 默认 `~/.local/share/matlab-shell` 并软链至 `~/.local/bin`）会移除 `data/` 并统一使用 `~/.matlab-shell`（Windows：`%USERPROFILE%\.matlab-shell`）。只要程序目录旁存在 `data/` 就会锁定便携模式；若其不安全或不可写，程序会启动失败而不会回退用户目录。源码开发可在仓库根目录手动创建 `data/` 启用便携模式。
 
 > 从 `0.2.1` 及更早版本升级：旧版 `config.toml`、`appearance.json` 以及旧系统标准目录（`%APPDATA%\matlab-shell`、`%LOCALAPPDATA%\matlab-shell`、`~/Library/Application Support/matlab-shell`、`~/.config/matlab-shell`、`~/.local/share/matlab-shell`）中的数据**不会自动迁移**。若此前在 Windows 使用旧版 `install.ps1` 安装，升级后请手动从用户 `PATH` 移除旧的 `%LOCALAPPDATA%\matlab-shell\bin` 并清理旧目录。
 

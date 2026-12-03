@@ -32,7 +32,7 @@ The single local root folder storing application configuration, **Command Histor
 _Avoid_: Config directory, cache directory, state directory
 
 **Portable Mode**:
-Self-contained storage mode enabled when a writable `data/` subfolder exists next to the **Program Directory** (default for unpacked GitHub Releases archives and opt-in for local source checkouts).
+Self-contained storage mode enabled when a `data/` subfolder exists next to the **Program Directory** (default for unpacked GitHub Releases archives and opt-in for local source checkouts). Its presence locks the application to Portable Mode; if it is unsafe or unwritable, startup fails instead of falling back to **Installed Mode**.
 _Avoid_: Green edition, single-folder mode
 
 **Installed Mode**:

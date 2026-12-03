@@ -144,7 +144,7 @@ def resolve_data_dir(
         portable_base = exe.resolve().parent
     else:
         if project_root is not None:
-            if not _is_site_packages_path(project_root):
+            if not _is_site_packages_path(project_root) and (project_root / "pyproject.toml").is_file():
                 portable_base = project_root
         else:
             candidate_root = Path(__file__).resolve().parent.parent.parent
@@ -153,8 +153,21 @@ def resolve_data_dir(
 
     if portable_base is not None:
         portable = portable_base / "data"
-        if not is_unsafe_link(portable) and portable.is_dir() and _dir_writable(portable):
-            return DataLocation(root=portable.resolve(), source="portable")
+        try:
+            portable.lstat()
+            portable_exists = True
+        except FileNotFoundError:
+            portable_exists = False
+        except OSError:
+            portable_exists = True
+
+        if portable_exists:
+            if not is_unsafe_link(portable) and portable.is_dir() and _dir_writable(portable):
+                return DataLocation(root=portable.resolve(), source="portable")
+            raise MatlabConfigError(
+                f"Portable Data Directory '{portable}' exists but is unsafe or not writable; "
+                "refusing to fall back to Installed Mode."
+            )
 
     home_dir: Path | None
     if home is not None:

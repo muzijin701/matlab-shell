@@ -80,7 +80,7 @@ msh --figure
 
 `matlab-shell` separates its read-only **Program Directory** from user data and auto-creates `config.json` and Command History on first launch (`config.toml` and `appearance.json` are no longer used):
 
-- **Portable Mode (first priority)**: Standalone GitHub Releases archives ship an empty `data/` folder next to the executables for self-contained portable use (falling back to the home directory if `data/` is not writable; source checkouts can also opt into Portable Mode by creating `<repo_root>/data/`).
+- **Portable Mode (first priority)**: Standalone GitHub Releases archives ship an empty `data/` folder next to the executables for self-contained portable use. Its presence locks the application to Portable Mode: if it is unsafe or not writable, startup fails rather than falling back to the home directory. Source checkouts can also opt into Portable Mode by creating `<repo_root>/data/`.
 - **Installed Mode**: Scoop, Homebrew, and one-line install scripts strip `data/` (installing binaries into `%LOCALAPPDATA%\Programs\matlab-shell` on Windows or `~/.local/share/matlab-shell` with symlinks in `~/.local/bin` on macOS / Linux) and store all user data in `~/.matlab-shell` (Windows: `%USERPROFILE%\.matlab-shell`).
 
 > [!NOTE]

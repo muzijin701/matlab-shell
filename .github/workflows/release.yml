@@ -4,9 +4,69 @@ on:
   push:
     tags:
       - "v*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag to release
+        required: true
+        type: string
 
 jobs:
+  guard:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      tag: ${{ steps.resolve.outputs.tag }}
+
+    steps:
+      - name: Resolve release tag
+        id: resolve
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+        run: |
+          tag="${INPUT_TAG:-$GITHUB_REF_NAME}"
+          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-.][0-9A-Za-z.]+)?$ ]]; then
+            echo "Invalid release tag: $tag" >&2
+            exit 1
+          fi
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ steps.resolve.outputs.tag }}
+
+      - name: Verify tag matches project version
+        shell: bash
+        env:
+          RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          python3 - <<'PY'
+          import os
+          import tomllib
+          from pathlib import Path
+
+          version = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+          expected = f"v{version}"
+          if os.environ["RELEASE_TAG"] != expected:
+              raise SystemExit(f"Tag {os.environ['RELEASE_TAG']} does not match project version {expected}")
+          PY
+
+      - name: Reject already-published release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
+        run: |
+          if release="$(gh release view "$RELEASE_TAG" --json isDraft,publishedAt 2>/dev/null)"; then
+            if [[ "$(jq -r '.isDraft' <<< "$release")" == "false" ]]; then
+              echo "A published release already exists for $RELEASE_TAG" >&2
+              exit 1
+            fi
+          fi
+
   build:
+    needs: guard
     permissions:
       contents: read
 
@@ -19,6 +79,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ needs.guard.outputs.tag }}
 
       - name: Install uv
         uses: astral-sh/setup-uv@v5
@@ -63,7 +125,7 @@ jobs:
             dist/SHA256SUMS.txt
 
   publish:
-    needs: build
+    needs: [guard, build]
     runs-on: ubuntu-latest
     permissions:
       contents: write
@@ -72,6 +134,8 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: refs/tags/${{ needs.guard.outputs.tag }}
 
       - name: Download all artifacts
         uses: actions/download-artifact@v4
@@ -84,7 +148,6 @@ jobs:
           mkdir -p release-files
           find release-artifacts -type f \( -name '*.zip' -o -name '*.tar.gz' \) -exec cp {} release-files/ \;
           cat release-artifacts/*/SHA256SUMS.txt | sort -u > release-files/SHA256SUMS.txt
-          cp install.ps1 install.sh release-files/
 
       - name: Attest build provenance
         uses: actions/attest-build-provenance@v2
@@ -92,7 +155,15 @@ jobs:
           subject-path: release-files/*
 
       - name: Publish GitHub Release
-        uses: softprops/action-gh-release@v2
-        with:
-          files: release-files/*
-          generate_release_notes: true
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ needs.guard.outputs.tag }}
+        run: |
+          if release="$(gh release view "$RELEASE_TAG" --json isDraft,publishedAt 2>/dev/null)"; then
+            if [[ "$(jq -r '.isDraft' <<< "$release")" == "false" ]]; then
+              echo "A published release already exists for $RELEASE_TAG" >&2
+              exit 1
+            fi
+            gh release delete "$RELEASE_TAG" --yes
+          fi
+          gh release create "$RELEASE_TAG" release-files/* --title "matlab-shell $RELEASE_TAG" --generate-notes --verify-tag

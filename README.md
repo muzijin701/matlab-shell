@@ -80,7 +80,7 @@ msh --figure
 
 `matlab-shell` 将只读的**程序目录**与用户的**数据目录**分离，首次启动会在数据目录自动生成 `config.json` 与命令历史（不再使用旧版 `config.toml` / `appearance.json`）：
 
-- **便携模式（优先）**：GitHub Releases 独立压缩包内置空 `data/` 目录，解压即可整包随拷随走（若该 `data/` 不可写则回退至用户目录；源码运行时在仓库根目录手动创建 `data/` 也可进入便携模式）。
+- **便携模式（优先）**：GitHub Releases 独立压缩包内置空 `data/` 目录，解压即可整包随拷随走。只要程序目录旁存在 `data/`，就会锁定便携模式；若该目录不安全或不可写，程序会启动失败而不会回退至用户目录。源码运行时在仓库根目录手动创建 `data/` 也可进入便携模式。
 - **安装模式**：Scoop、Homebrew 与一键安装脚本会移除内置 `data/`（Windows 默认装在 `%LOCALAPPDATA%\Programs\matlab-shell`，macOS / Linux 默认装在 `~/.local/share/matlab-shell` 并软链到 `~/.local/bin`），数据统一存放于 `~/.matlab-shell`（Windows：`%USERPROFILE%\.matlab-shell`）。
 
 > [!NOTE]
