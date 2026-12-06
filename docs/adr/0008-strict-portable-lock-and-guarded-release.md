@@ -2,20 +2,22 @@
 status: accepted
 ---
 
-# Lock Portable Data Resolution and Guard Releases
+# 严格锁定便携数据解析并护航发布流水线
 
-Revise [ADR-0007](0007-two-tier-data-dir-single-config-and-file-logging.md): the presence of `<Program Directory>/data` locks resolution to **Portable Mode**. An unsafe or unwritable directory fails closed; only an absent `data/` permits resolution to `~/.matlab-shell`. Release builds and publication use a single guarded GitHub Actions pipeline for tag pushes and manual dispatch.
+[English](0008-strict-portable-lock-and-guarded-release.en.md)
 
-## Consequences
+修订 [ADR-0007](0007-two-tier-data-dir-single-config-and-file-logging.md)：只要 `<程序目录>/data` 存在，即锁定解析为**便携模式**。目录不安全或不可写时直接失败退出（fail-closed）；仅当 `data/` 不存在时才允许解析至 `~/.matlab-shell`。发布构建与发版使用单一受保护的 GitHub Actions 流水线，统一响应标签推送与手动触发。
 
-- Portable Mode never silently falls back to **Installed Mode** when `data/` exists but is unsafe or unwritable.
-- The release workflow checks out the selected version tag, verifies its version against `pyproject.toml`, and refuses to overwrite a published GitHub Release. It may remove a stale draft, then directly publishes a public Release with GitHub-generated notes.
-- Each platform has one release archive. It is used for portable extraction, package managers, and the one-line scripts; there are no separate installer assets.
-- Before publication, each platform must pass an offline install and upgrade against a disposable home. Publication requires the exact platform archive set and rechecks every SHA-256 checksum before attesting the files.
-- Release files are the platform archives and merged `SHA256SUMS.txt`. Scoop and Homebrew definitions are updated after publication, not before.
+## 影响
 
-## Local build output
+- 当 `data/` 存在但不安全或不可写时，**便携模式**绝不静默回退到**安装模式**。
+- 发布工作流检出所选版本标签，校验其版本号与 `pyproject.toml` 一致，并拒绝覆盖已公开的 GitHub Release；允许清理陈旧草稿，随后直接公开发布带有 GitHub 自动生成说明的正式 Release。
+- 每个平台仅产出一份**发布压缩包**，供便携解压、包管理器与一键安装脚本共同复用，不再单独提供安装包资产。
+- 发布前，每个平台都必须在临时主目录下通过离线安装与升级检查；正式发布要求平台归档集合精确匹配，并在生成溯源证明前重新核验所有 SHA-256 校验和。
+- Release 附件仅包含各平台归档与合并后的 `SHA256SUMS.txt`。Scoop 与 Homebrew 清单在发版完成后更新，而非发版前。
 
-Build and package in a private sibling of the Build Output Directory. Move the completed set into place only after the archive and checksum exist. Updating the previous directory file by file could mix versions or leave a half-written package after a failure.
+## 本地构建产物
 
-A successful build replaces the old set instead of accumulating historical packages. A packaging failure leaves the old output intact. During replacement, keep the old directory until the new one is in place; restore it on failure or report the retained backup path if restoration fails. Refuse the replacement if an unpacked copy contains non-empty or linked portable data.
+在**构建产物目录**的私有同级目录中进行构建与打包，仅在归档与校验文件全部生成后再整体移入目标位置。逐文件覆写旧目录可能在失败后混入跨版本文件或留下半成品包。
+
+构建成功时以新集合替换旧集合，而非不断累积历史包；打包失败时保持旧产物完好无损。替换过程中先保留旧目录直至新目录就位；替换失败时还原旧目录，若还原失败则报告保留的备份路径。若旧解压副本中包含非空或链接形式的便携数据，则拒绝替换。

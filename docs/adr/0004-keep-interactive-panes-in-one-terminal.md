@@ -2,27 +2,29 @@
 status: accepted
 ---
 
-# Make the Single-Terminal TUI the Only Interactive Interface
+# 将单终端 TUI 作为唯一交互界面
 
-[ADR-0005](0005-use-pane-specific-controls-and-bound-the-command-area.md) updates the pane controls, sizing, and presentation described here.
+[English](0004-keep-interactive-panes-in-one-terminal.en.md)
 
-`msh` opens the interactive panel layout directly within the current terminal's dimensions; the legacy plain-line REPL and the `--tui` flag are removed so there is only one interactive experience. ([ADR-0006](0006-tui-only-and-standalone-distribution.md) later removed One-Shot Execution as well.) Attempting to start without a TTY fails fast before initializing the **Data Directory** or launching MATLAB and directs the user to MATLAB's built-in `matlab -batch`.
+[ADR-0005](0005-use-pane-specific-controls-and-bound-the-command-area.md) 更新了本文描述的面板控件、尺寸与呈现方式。
 
-The layout keeps the **Files Pane**, **Workspace Pane**, **Editor Pane**, and **Command Area** in one terminal. On narrow terminals, the sidebar switches between **Files Pane** and **Workspace Pane** via clickable `Files | Workspace` tabs at the top of the sidebar. The UI avoids F-key shortcuts (`F2`, `F5`, `F6`): switching panes relies on mouse clicks and commands (`.open <path>` focuses the **Editor Pane**, and `Esc` returns focus to the **Command Area**).
+`msh` 直接在当前终端尺寸内打开交互式面板布局；移除旧的纯行式 REPL 与 `--tui` 参数，使交互体验保持唯一。（[ADR-0006](0006-tui-only-and-standalone-distribution.md) 随后也移除了单次执行模式。）在无 TTY 环境下启动会在初始化**数据目录**或启动 MATLAB 前快速失败，并引导用户改用 MATLAB 内置的 `matlab -batch`。
 
-The **Command Area** uses a single unified focus with a top-down streaming flow matching MATLAB's Command Window: while output fits on screen, the `>> ` prompt sits directly beneath the latest output; once full, output scrolls upward above the prompt. Mouse wheel and `PageUp`/`PageDown` browse output history, typing returns to the prompt, and Tab completion triggers on demand (`complete_while_typing` disabled).
+该布局将**文件面板**、**工作区面板**、**编辑器面板**与**命令区**保持在同一个终端内。在较窄终端下，侧栏通过顶部的可点击标签 `Files | Workspace` 在**文件面板**与**工作区面板**间切换。界面避免使用功能键快捷键（`F2`、`F5`、`F6`）：切换面板依赖鼠标点击与命令（`.open <path>` 将焦点切至**编辑器面板**，`Esc` 返回**命令区**）。
 
-The **Editor Pane** is modeless and borrows modern CUA ergonomics from Microsoft Edit and micro—only inside the **Editor Pane** (`Ctrl+S` save, `Ctrl+W` or clickable `[×]` / `.close` close, `Ctrl+Z`/`Ctrl+Y` undo/redo, `Ctrl+A` select all, `Ctrl+X`/`Ctrl+V` cut/paste, `Ctrl+C` copies when text is selected and cancels MATLAB otherwise, `Ctrl+F` find bar, `Shift+Arrows` selection, `Tab`/`Shift+Tab` indent, and `Esc` back to the **Command Area**). Explicit saving (`Ctrl+S`, `[Save]`, or `.save`) preserves original encoding and line endings, shows an unsaved indicator (`●`), and prompts before discarding unsaved edits. `config.json`'s `ui.editing_mode` applies only to the **Command Area**.
+**命令区**采用单一统一焦点与自上而下的流式布局，贴合 MATLAB Command Window 习惯：输出未占满屏幕时，`>> ` 提示符紧跟最新输出下方；占满后，输出在提示符上方滚动。鼠标滚轮与 `PageUp`/`PageDown` 用于浏览输出历史，键入即回到提示符，Tab 补全按需触发（禁用 `complete_while_typing`）。
 
-The **Session** is authoritative for its working directory and **Workspace**. The **Files Pane** follows the **Session Working Directory**, and double-clicking or pressing `Enter` on a directory runs `cd`. The **Workspace Pane** renders aligned columns (name, dimensions/type, preview) and lets users double-click or press `Enter` on a variable to inspect it with `disp(...)` without overwriting `ans`. Both panes refresh after each local command—including after execution errors—using `builtin(...)`-guarded queries so user variables cannot shadow query functions. In a **Shared Session**, asynchronous polling (~1 s when responsive) reflects changes made in MATLAB Desktop while keeping the last valid state visible when busy.
+**编辑器面板**采用无模式设计，仅在**编辑器面板**内部借鉴 Microsoft Edit 与 micro 的现代 CUA 交互习惯（`Ctrl+S` 保存、`Ctrl+W` 或点击 `[×]` / `.close` 关闭、`Ctrl+Z`/`Ctrl+Y` 撤销/重做、`Ctrl+A` 全选、`Ctrl+X`/`Ctrl+V` 剪切/粘贴、`Ctrl+C` 在有选区时复制否则中断 MATLAB、`Ctrl+F` 查找栏、`Shift+方向键` 选择、`Tab`/`Shift+Tab` 缩进、`Esc` 返回**命令区**）。显式保存（`Ctrl+S`、`[Save]` 或 `.save`）保留原文件编码与换行符，显示未保存标记（`●`），并在丢弃未保存修改前给出确认提示。`config.json` 中的 `ui.editing_mode` 仅作用于**命令区**。
 
-## Considered Options
+**会话**是其工作目录与**工作区**的权威来源。**文件面板**跟随**会话工作目录**，双击或在目录上按 `Enter` 会执行 `cd`。**工作区面板**按对齐列展示变量（名称、维度/类型、预览），支持双击或按 `Enter` 通过 `disp(...)` 查看变量而不覆盖 `ans`。两个面板在每条本地命令执行后（包括执行出错后）都会刷新，并使用 `builtin(...)` 保护查询，避免用户变量遮蔽查询函数。在**共享会话**中，异步轮询（响应正常时约 1 秒一次）会同步 MATLAB 桌面中的变更，忙碌时保持上一次有效状态可见。
 
-- **Single TUI interactive mode (chosen, updated by ADR-0006)**: Eliminates maintaining divergent interactive/batch modes while letting MATLAB's `matlab -batch` handle non-TTY automation.
-- **Keep plain-line REPL as default with opt-in `--tui`**: Splits documentation, testing, and user mental models across two interactive interfaces.
-- **Built-in modeless CUA Editor Pane vs. launching external `micro` / Microsoft Edit**: Both `micro` and Microsoft Edit are full-screen standalone TTY apps. Suspending the TUI to launch an external editor hides the **Workspace Pane** and **Command Area** while editing, and embedding a PTY inside a pane adds heavy cross-platform complexity and external binary dependencies. Implementing a lean, modeless CUA editor directly in `prompt_toolkit` preserves side-by-side workflow with zero extra binaries.
+## 备选方案
 
-## Consequences
+- **单一 TUI 交互模式（已采纳，后由 ADR-0006 更新）**：避免同时维护多套分叉的交互/批处理模式，将无 TTY 自动化交给 MATLAB 自带的 `matlab -batch`。
+- **默认保留纯行式 REPL 并以 `--tui` 可选开启**：会将文档、测试与用户心智模型割裂到两套交互界面上。
+- **内置无模式 CUA 编辑器面板 vs. 启动外部 `micro` / Microsoft Edit**：`micro` 与 Microsoft Edit 都是全屏独立 TTY 应用；挂起 TUI 启动外部编辑器会在编辑时遮挡**工作区面板**与**命令区**，而在面板内嵌入 PTY 会带来沉重的跨平台复杂度与外部二进制依赖。直接基于 `prompt_toolkit` 实现轻量的无模式 CUA 编辑器即可在不增加任何外部二进制的前提下保持并排工作流。
 
-- Interactive usage requires a TTY terminal; non-TTY automation should use `matlab -batch` (see [ADR-0006](0006-tui-only-and-standalone-distribution.md)).
-- The **Editor Pane** intentionally stays focused on lean single-file editing without tabs, plugins, multi-cursor editing, or built-in file creation/deletion (users create or manage files via `!` shell escapes or MATLAB commands, and run scripts directly by name or `run(...)`).
+## 影响
+
+- 交互使用需要 TTY 终端；无 TTY 自动化应使用 `matlab -batch`（参见 [ADR-0006](0006-tui-only-and-standalone-distribution.md)）。
+- **编辑器面板**刻意聚焦于轻量的单文件编辑，不提供多标签页、插件、多光标编辑或内置文件创建/删除（用户可通过 `!` Shell 转义或 MATLAB 命令管理文件，并直接按名称或 `run(...)` 运行脚本）。

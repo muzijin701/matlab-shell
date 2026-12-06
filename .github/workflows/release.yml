@@ -11,11 +11,16 @@ on:
         required: true
         type: string
 
+permissions:
+  contents: read
+
+concurrency:
+  group: "${{ github.workflow }}-${{ inputs.tag || github.ref_name }}"
+  cancel-in-progress: false
+
 jobs:
   guard:
     runs-on: ubuntu-latest
-    permissions:
-      contents: read
     outputs:
       tag: ${{ steps.resolve.outputs.tag }}
 
@@ -67,8 +72,6 @@ jobs:
 
   build:
     needs: guard
-    permissions:
-      contents: read
 
     strategy:
       fail-fast: false
@@ -154,6 +157,20 @@ jobs:
         with:
           ref: refs/tags/${{ needs.guard.outputs.tag }}
 
+      - name: Check out bilingual changelogs and extractor
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.workflow_sha }}
+          path: release-source
+          persist-credentials: false
+
+      - name: Generate bilingual release notes
+        env:
+          RELEASE_TAG: ${{ needs.guard.outputs.tag }}
+        run: |
+          python3 release-source/scripts/extract_release_notes.py \
+            "$RELEASE_TAG" --output release-notes.md
+
       - name: Download all artifacts
         uses: actions/download-artifact@v4
         with:
@@ -184,4 +201,5 @@ jobs:
             fi
             gh release delete "$RELEASE_TAG" --yes
           fi
-          gh release create "$RELEASE_TAG" release-files/* --title "matlab-shell $RELEASE_TAG" --generate-notes --verify-tag
+          gh release create "$RELEASE_TAG" release-files/* \
+            --title "matlab-shell $RELEASE_TAG" --notes-file release-notes.md --verify-tag

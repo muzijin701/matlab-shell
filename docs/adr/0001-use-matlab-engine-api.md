@@ -2,17 +2,19 @@
 status: accepted
 ---
 
-# Use Official MATLAB Engine API for Python as Backend
+# 使用官方 MATLAB Engine API for Python 作为后端
 
-On Windows, `matlab -nodesktop` opens a separate Command Window GUI instead of attaching interactively to Windows Terminal, so `matlab-shell` drives MATLAB through the official `matlabengine` Python API (`start_matlab` / `connect_matlab`).
+[English](0001-use-matlab-engine-api.en.md)
 
-## Considered Options
+在 Windows 上，`matlab -nodesktop` 会打开独立的 Command Window GUI，而不会以交互方式附着到 Windows Terminal，因此 `matlab-shell` 通过官方 `matlabengine` Python API（`start_matlab` / `connect_matlab`）驱动 MATLAB。
 
-- **Official `matlabengine` Python API (chosen)**: Supported by MathWorks across platforms, streams `stdout`/`stderr` directly into the terminal, and natively supports both managed and shared sessions.
-- **Wrapping `matlab -nodesktop` over PTY**: Works on Linux/macOS, but cannot embed interactively in Windows Terminal.
-- **Reusing the VS Code MATLAB extension's internal connector**: Relies on undocumented private interfaces tied to MATLAB internals and is fragile across MATLAB releases.
+## 备选方案
 
-## Consequences
+- **官方 `matlabengine` Python API（已采纳）**：由 MathWorks 提供跨平台支持，可将 `stdout`/`stderr` 直接流式输出到终端，并原生支持**托管会话**与**共享会话**。
+- **通过 PTY 封装 `matlab -nodesktop`**：在 Linux/macOS 上可行，但无法以交互方式嵌入 Windows Terminal。
+- **复用 VS Code MATLAB 扩展的内部连接器**：依赖与 MATLAB 内部实现绑定的未公开私有接口，在 MATLAB 版本升级时脆弱易碎。
 
-- Interactive MATLAB stdin calls (`input()`, `keyboard`) are not supported because the engine runs without a console stdin stream.
-- The runtime Python version must remain within the target MATLAB release's supported range (e.g. Python 3.9–3.13 for MATLAB R2026a).
+## 影响
+
+- 不支持 MATLAB 交互式标准输入调用（`input()`、`keyboard`），因为后端运行时不提供控制台标准输入流。
+- 运行时 Python 版本必须保持在目标 MATLAB 发行版的支持范围内（例如 MATLAB R2026a 对应 Python 3.9–3.13）。

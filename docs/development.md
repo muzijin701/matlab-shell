@@ -1,5 +1,7 @@
 # 开发与发版
 
+[English](development.en.md)
+
 ## 开发环境
 
 安装 [uv](https://docs.astral.sh/uv/)，推荐使用 Python 3.11。需要连接 MATLAB 时，请安装并激活本机 MATLAB R2023b 或更新版本。源代码所用的 Python 必须与 MATLAB 版本匹配：R2023b–R2024a 最高支持 3.11，R2024b–R2025b 最高支持 3.12，R2026a 支持 3.11–3.13。独立发布包自带 Python 3.11。

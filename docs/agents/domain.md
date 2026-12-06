@@ -1,51 +1,15 @@
-# Domain Docs
+# 领域文档指南
 
-How the engineering skills should consume this repo's domain documentation when exploring the codebase.
+[English](domain.en.md)
 
-## Before exploring, read these
+本仓库采用单上下文领域文档布局。探索代码或讨论设计前，按以下顺序阅读：
 
-- **`GLOSSARY.md`** at the repo root, or
-- **`GLOSSARY-MAP.md`** at the repo root if it exists: it points at one `GLOSSARY.md` per context. Read each one relevant to the topic.
-- **`docs/adr/`**: read ADRs that touch the area you're about to work in. In multi-context repos, also check `src/<context>/docs/adr/` for context-scoped decisions.
+1. 根目录 [GLOSSARY.md](../../GLOSSARY.md)：定义领域规范术语与避免使用的同义词。
+2. [docs/adr/](../adr/)：查阅与当前改动相关的架构决策记录。
 
-If any of these files don't exist, **proceed silently**. Don't flag their absence; don't suggest creating them upfront. The `/domain-modeling` skill (reached via `/grill-with-docs` and `/improve-codebase-architecture`) creates them lazily when terms or decisions actually get resolved.
+## 规则
 
-## File structure
-
-Single-context repo (most repos):
-
-```
-/
-├── GLOSSARY.md
-├── docs/adr/
-│   ├── 0001-event-sourced-orders.md
-│   └── 0002-postgres-for-write-model.md
-└── src/
-```
-
-Multi-context repo (presence of `GLOSSARY-MAP.md` at the root):
-
-```
-/
-├── GLOSSARY-MAP.md
-├── docs/adr/                          ← system-wide decisions
-└── src/
-    ├── ordering/
-    │   ├── GLOSSARY.md
-    │   └── docs/adr/                  ← context-specific decisions
-    └── billing/
-        ├── GLOSSARY.md
-        └── docs/adr/
-```
-
-## Use the glossary's vocabulary
-
-When your output names a domain concept (in an issue title, a refactor proposal, a hypothesis, a test name), use the term as defined in `GLOSSARY.md`. Don't drift to synonyms the glossary explicitly avoids.
-
-If the concept you need isn't in the glossary yet, that's a signal: either you're inventing language the project doesn't use (reconsider) or there's a real gap (note it for `/domain-modeling`).
-
-## Flag ADR conflicts
-
-If your output contradicts an existing ADR, surface it explicitly rather than silently overriding:
-
-> _Contradicts ADR-0007 (event-sourced orders), but worth reopening because…_
+- 命名 Issue 标题、方案、测试或文档概念时，使用 `GLOSSARY.md` 中的规范术语，不随意引入同义词。
+- 仅在稳定术语或关键架构决策形成时按需补充 `GLOSSARY.md` 或新增 ADR；`GLOSSARY.md` 不写实现细节。
+- 若新结论与既有 ADR 冲突，显式指出冲突原因，不静默覆盖原决策。
+- 同步维护中文 `.md` 与英文 `.en.md` 版本。

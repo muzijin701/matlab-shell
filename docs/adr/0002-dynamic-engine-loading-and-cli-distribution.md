@@ -2,21 +2,23 @@
 status: accepted
 ---
 
-# Dynamically Load Local MATLAB Engine and Distribute Standalone CLI Binaries on Python 3.11
+# 动态加载本机 MATLAB Engine 并基于 Python 3.11 分发独立 CLI 可执行文件
 
-Instead of pinning a release-specific `matlabengine` package in `pyproject.toml` or bundling MATLAB binaries, `matlab-shell` discovers the user's local MATLAB installation at startup and dynamically loads its bundled Python engine bindings, targeting **MATLAB R2023b+** on a unified **Python 3.11** standalone runtime (`requires-python = ">=3.11,<3.14"`). This allows shipping self-contained executables in GitHub Releases alongside one-line install scripts, package managers (Scoop, Homebrew), and source development (`uv run`). ([ADR-0006](0006-tui-only-and-standalone-distribution.md) later dropped `uv tool` / `pipx` / `pip` global distribution.)
+[English](0002-dynamic-engine-loading-and-cli-distribution.en.md)
 
-## Considered Options
+`matlab-shell` 不在 `pyproject.toml` 中固定特定发行版的 `matlabengine` 包，也不随包捆绑 MATLAB 二进制文件，而是在启动时发现用户本机的 MATLAB 安装路径并动态加载其随附的 Python Engine 绑定，在统一的 **Python 3.11** 独立运行时上面向 **MATLAB R2023b+**（`requires-python = ">=3.11,<3.14"`）。这使得项目能够通过 GitHub Releases 分发自包含可执行文件，并配合一键安装脚本、包管理器（Scoop、Homebrew）与源码开发（`uv run`）使用。（[ADR-0006](0006-tui-only-and-standalone-distribution.md) 随后移除了 `uv tool` / `pipx` / `pip` 全局分发方式。）
 
-- **Dynamic local engine loading + Python 3.11 standalone binaries (chosen)**: Python 3.11 is the widest single runtime still in security maintenance that officially spans **MATLAB R2023b–R2026b** (`R2023b` loads `matlabengineforpython3_11`; `R2024a–R2026b` load `matlabengineforpython_abi3`), while keeping `requires-python = ">=3.11,<3.14"` for source installs.
-- **Python 3.12 standalone binaries**: Python 3.12 has a longer support window (October 2028 vs. October 2027), but MathWorks only added Python 3.12 support in **R2024b** (`matlabengine` `24.1` for R2024a explicitly rejects Python 3.12).
-- **Pinning a PyPI `matlabengine==X.Y.*` dependency**: Couples the package to a single MATLAB release and breaks for users on other versions.
-- **Bundling release-specific `matlabengine` binaries**: Multiplies release builds and artifact size across every MATLAB release.
+## 备选方案
 
-## Consequences
+- **本机动态加载 + Python 3.11 独立可执行文件（已采纳）**：Python 3.11 是仍处于安全维护期、且官方覆盖范围最广的单一运行时，支持 **MATLAB R2023b–R2026b**（`R2023b` 加载 `matlabengineforpython3_11`；`R2024a–R2026b` 加载 `matlabengineforpython_abi3`），同时为源码安装保留 `requires-python = ">=3.11,<3.14"`。
+- **Python 3.12 独立可执行文件**：Python 3.12 支持周期更长（2028 年 10 月 vs. 2027 年 10 月），但 MathWorks 直到 **R2024b** 才加入 Python 3.12 支持（对应 R2024a 的 `matlabengine` `24.1` 明确拒绝 Python 3.12）。
+- **固定 PyPI 依赖 `matlabengine==X.Y.*`**：会将软件包与单一 MATLAB 发行版强耦合，导致其他版本用户无法使用。
+- **捆绑各发行版专用 `matlabengine` 二进制文件**：会按 MATLAB 发行版成倍放大构建矩阵与产物尺寸。
 
-- The project targets **MATLAB R2023b and later**. R2023b is the first release whose MATLAB Engine supports Python 3.11. [MathWorks Python compatibility](https://www.mathworks.com/support/requirements/python-compatibility.html)
-- MathWorks' R2023b through R2025b Engine package sources locate the native Engine under `<matlabroot>/extern/engines/python/dist/matlab/engine/<arch>`. MathWorks documents directly importing the preinstalled package from `dist` starting in R2026a. The project keeps its direct loader. [R2023b Engine package](https://pypi.org/project/matlabengine/23.2.3/#files) · [R2025b Engine package](https://pypi.org/project/matlabengine/25.2.2/#files) · [Engine installation documentation](https://www.mathworks.com/help/matlab/matlab_external/install-the-matlab-engine-for-python.html)
-- End-to-end execution has been verified on **Windows + MATLAB R2026a**. Direct loading on **R2023b–R2025b** and on **Linux / macOS** remains experimental. Older-release smoke tests are optional for the next release.
-- Python 3.11 reaches end-of-life in **October 2027**, after which standalone release builds should migrate to Python 3.12+ (raising the standalone MATLAB floor to R2024b+ unless dual builds are introduced).
-- Startup resolves the MATLAB root deterministically (`--matlab-root` → `MATLAB_SHELL_ROOT` / `MATLAB_ROOT` → `config.json` `matlab.root` per [ADR-0007](0007-two-tier-data-dir-single-config-and-file-logging.md) → `PATH` → OS default paths / Windows registry) before importing `matlab.engine`.
+## 影响
+
+- 项目面向 **MATLAB R2023b 及更高版本**。R2023b 是首个 MATLAB Engine 支持 Python 3.11 的发行版。[MathWorks Python 兼容性](https://www.mathworks.com/support/requirements/python-compatibility.html)
+- MathWorks R2023b 至 R2025b 的 Engine 包源码从 `<matlabroot>/extern/engines/python/dist/matlab/engine/<arch>` 定位原生 Engine；从 R2026a 起，MathWorks 在文档中明确支持直接从 `dist` 导入预装包。项目保留直接加载器。[R2023b Engine 包](https://pypi.org/project/matlabengine/23.2.3/#files) · [R2025b Engine 包](https://pypi.org/project/matlabengine/25.2.2/#files) · [Engine 安装文档](https://www.mathworks.com/help/matlab/matlab_external/install-the-matlab-engine-for-python.html)
+- 端到端运行已在 **Windows + MATLAB R2026a** 上完成验证；在 **R2023b–R2025b** 以及 **Linux / macOS** 上的直接加载仍属实验性支持。旧版本冒烟测试在下一发布周期为可选项。
+- Python 3.11 将于 **2027 年 10 月**结束生命周期，届时独立发布构建应迁移至 Python 3.12+（除非引入双版本构建，否则独立版的 MATLAB 最低版本将提升至 R2024b+）。
+- 启动时在导入 `matlab.engine` 之前按确定顺序解析 MATLAB 根目录（`--matlab-root` → `MATLAB_SHELL_ROOT` / `MATLAB_ROOT` → 按 [ADR-0007](0007-two-tier-data-dir-single-config-and-file-logging.md) 读取 `config.json` 的 `matlab.root` → `PATH` → 系统默认路径 / Windows 注册表）。

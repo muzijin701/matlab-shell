@@ -1,79 +1,81 @@
-# matlab-shell
+# matlab-shell 术语表
 
-An interactive terminal TUI workspace for driving a local MATLAB installation directly from a system console without launching the MATLAB Desktop GUI.
+[English](GLOSSARY.en.md)
 
-## Language
+面向终端交互式 MATLAB 工作区（TUI）的领域术语定义，用于直接驱动本机 MATLAB 而不启动 MATLAB 桌面界面。
 
-**Session**:
-A running MATLAB execution environment bound to a `matlab-shell` invocation, owning a **Workspace** and a **Session Working Directory**.
-_Avoid_: Engine, instance, process, kernel
+## 规范术语
 
-**Managed Session**:
-A **Session** created by `matlab-shell` on startup and automatically shut down when `matlab-shell` exits.
-_Avoid_: Private session, standalone session, ephemeral session
+**会话（Session）**：
+绑定到一次 `matlab-shell` 运行的 MATLAB 执行环境，拥有独立的**工作区**和**会话工作目录**。
+_避免使用_：引擎、实例、进程、内核
 
-**Shared Session**:
-An externally started MATLAB **Session** published for attachment; `matlab-shell` connects to it on demand and detaches without shutting it down on exit.
-_Avoid_: Remote session, daemon, persistent session
+**托管会话（Managed Session）**：
+由 `matlab-shell` 启动时创建、退出时自动关闭的**会话**。
+_避免使用_：私有会话、独立会话、临时会话
 
-**Workspace**:
-The in-memory variables in a **Session**'s MATLAB base workspace, preserved across commands.
-_Avoid_: Scope, environment, memory
+**共享会话（Shared Session）**：
+由外部 MATLAB 进程启动并公开供接入的**会话**；`matlab-shell` 按需连接，并在退出时安全断开而不关闭外部 MATLAB。
+_避免使用_：远程会话、守护进程、持久会话
 
-**Session Working Directory**:
-The active **Session**'s current MATLAB folder, as reported by `pwd`.
+**工作区（Workspace）**：
+**会话**的 MATLAB 基础工作区中驻留的内存变量集合，在连续命令间保持。
+_避免使用_：作用域、环境、内存
 
-**Program Directory**:
-The read-only installation or extraction folder containing the `matlab-shell` executables and bundled runtime, separate from user data.
-_Avoid_: App folder, working directory, portable root
+**会话工作目录（Session Working Directory）**：
+当前活跃**会话**的 MATLAB 工作目录（对应 `pwd` 返回值）。
 
-**Data Directory**:
-The single local root folder storing application configuration, **Command History**, and diagnostic logs, resolved via **Portable Mode** first and **Installed Mode** otherwise.
-_Avoid_: Config directory, cache directory, state directory
+**程序目录（Program Directory）**：
+存放 `matlab-shell` 可执行文件与随包运行时的只读安装或解压目录，与用户数据分离。
+_避免使用_：应用目录、工作目录、便携根目录
 
-**Release Archive**:
-The bundled program and runtime for one release and platform, shared by package managers, installer scripts, and manual downloads.
-_Avoid_: Separate installer package, separate portable package
+**数据目录（Data Directory）**：
+保存应用配置、**命令历史**与诊断日志的单一本地根目录；优先判定**便携模式**，否则使用**安装模式**。
+_避免使用_：配置目录、缓存目录、状态目录
 
-**Build Staging Directory（构建暂存目录）**:
-A private, temporary workspace for an in-progress build. Its files are not ready for distribution.
+**发布压缩包（Release Archive）**：
+面向单个版本与单个平台的完整程序及运行时归档，由包管理器、安装脚本和手动下载共同复用。
+_避免使用_：独立安装包、独立便携包
 
-**Build Output Directory（构建产物目录）**:
-The replaceable output of the last successful local build. It is not a **Data Directory**.
+**构建暂存目录（Build Staging Directory）**：
+构建进行中使用的私有临时工作目录，其内容尚未就绪分发。
 
-**Portable Mode**:
-Self-contained storage mode enabled when the **Program Directory** contains a `data/` subfolder (default after unpacking a **Release Archive** and opt-in for local source checkouts). Its presence locks the application to Portable Mode; if it is unsafe or unwritable, startup fails instead of falling back to **Installed Mode**.
-_Avoid_: Green edition, single-folder mode
+**构建产物目录（Build Output Directory）**：
+最近一次本地成功构建的可替换输出目录（`dist/`），不是**数据目录**。
 
-**Installed Mode**:
-Separated storage mode where the **Program Directory** has no bundled `data/` subfolder and the **Data Directory** lives in the user's home folder (`~/.matlab-shell`), so upgrades preserve user data.
-_Avoid_: Global install mode, system mode
+**便携模式（Portable Mode）**：
+当**程序目录**旁存在 `data/` 子目录时启用的自包含存储模式（解压**发布压缩包**后的默认形态，源码开发可手动启用）。一旦存在 `data/` 即锁定便携模式；若不安全或不可写，启动直接失败而不回退到**安装模式**。
+_避免使用_：绿色版、单目录模式
 
-**Files Pane**:
-The area of the interactive terminal interface that shows the local directory tree rooted at the **Session Working Directory**.
+**安装模式（Installed Mode）**：
+**程序目录**旁不含随包 `data/` 子目录的分离存储模式，**数据目录**位于用户主目录（`~/.matlab-shell`），升级程序时保留用户数据。
+_避免使用_：全局安装模式、系统模式
 
-**Workspace Pane**:
-The area of the interactive terminal interface that shows variables in the active **Session**'s **Workspace**.
+**文件面板（Files Pane）**：
+交互界面中以**会话工作目录**为根展示本地目录树的区域。
 
-**Command Area**:
-The area of the interactive terminal interface that contains **Command Input** and **Command Output**.
+**工作区面板（Workspace Pane）**：
+交互界面中展示当前活跃**会话****工作区**变量的区域。
 
-**Command Input**:
-The editable part of the **Command Area** where users enter MATLAB statements and **Meta-Commands**.
+**命令区（Command Area）**：
+交互界面中包含**命令输入**与**命令输出**的区域。
 
-**Command Output**:
-The transcript in the **Command Area**, containing submitted commands, MATLAB output, and messages from `matlab-shell`.
+**命令输入（Command Input）**：
+**命令区**中供用户输入 MATLAB 语句与**点号命令**的可编辑区域。
 
-**Command History**:
-The list of previously submitted commands available for recall in **Command Input**.
+**命令输出（Command Output）**：
+**命令区**中的交互记录，包含已提交命令、MATLAB 输出以及 `matlab-shell` 提示信息。
 
-**Editor Pane**:
-The area of the interactive terminal interface where an open text file is displayed for reading and editing.
+**命令历史（Command History）**：
+保存在本地、供**命令输入**回溯检索的历史命令列表。
 
-**Meta-Command**:
-A `.`-prefixed control command entered at the interactive prompt to manage `matlab-shell` or inspect the active **Session**, rather than being evaluated as MATLAB code.
-_Avoid_: Slash command, magic command, builtin
+**编辑器面板（Editor Pane）**：
+交互界面中用于阅读和编辑纯文本文件的区域。
 
-**Intercepted Command**:
-A standalone MATLAB command (`exit`, `quit`, or `clc`) handled specially at the interactive prompt rather than sent directly as ordinary MATLAB code.
-_Avoid_: Local alias, shell builtin, hijacked command
+**点号命令（Meta-Command）**：
+在交互提示符下以 `.` 开头输入的控制命令，用于管理 `matlab-shell` 或查看当前**会话**，不交给 MATLAB 求值。
+_避免使用_：斜杠命令、魔法命令、内置命令
+
+**拦截命令（Intercepted Command）**：
+在交互提示符下单独输入时由 `matlab-shell` 特殊处理的 MATLAB 命令（`exit`、`quit` 或 `clc`），不按普通 MATLAB 代码透传。
+_避免使用_：本地别名、Shell 内置、劫持命令

@@ -1,6 +1,6 @@
-[中文](user-guide.md)
-
 # matlab-shell (`msh`) User Guide
+
+[简体中文](user-guide.md)
 
 `matlab-shell` (short command: `msh`) lets you run MATLAB code, browse files, inspect variables, and edit text files right inside your terminal—without launching the full MATLAB Desktop GUI.
 
@@ -14,7 +14,7 @@ If you set `MATLAB_SHELL_INSTALL_DIR` for the one-line installer, choose an empt
 
 ### Run from source
 
-If there is no release archive for your platform, see the [source setup instructions (Chinese)](development.md#开发环境).
+If there is no release archive for your platform, see the [source setup instructions](development.en.md#development-environment).
 
 ---
 

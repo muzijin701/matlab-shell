@@ -1,6 +1,6 @@
-[English](user-guide.en.md)
-
 # matlab-shell (`msh`) 使用指南
+
+[English](user-guide.en.md)
 
 `matlab-shell`（命令简写 `msh`）让你直接在终端里运行 MATLAB 代码、浏览文件、查看变量和编辑文本，不用打开庞大的 MATLAB 桌面窗口。
 

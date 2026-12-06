@@ -12,7 +12,7 @@ Interactive terminal workspace for MATLAB: run commands, inspect variables, and 
 
 ## Install
 
-**Package managers (recommended)**
+### Package managers (recommended)
 
 Windows:
 
@@ -28,7 +28,9 @@ brew tap muzijin701/tap
 brew install matlab-shell
 ```
 
-**Manual download:** Download your platform's archive from [GitHub Releases](https://github.com/muzijin701/matlab-shell/releases/latest), extract it completely into a dedicated folder, and run the program from there:
+### Manual download
+
+Download your platform's archive from [GitHub Releases](https://github.com/muzijin701/matlab-shell/releases/latest), extract it completely into a dedicated folder, and run the program from there:
 
 | Platform | Filename ending | Run after extraction |
 | --- | --- | --- |
@@ -36,7 +38,9 @@ brew install matlab-shell
 | macOS Apple Silicon | `macos-arm64.tar.gz` | `./msh` |
 | Linux x64 | `linux-x86_64.tar.gz` | `./msh` |
 
-**One-line scripts (if you don't use a package manager):** These download the same release archive and verify its SHA-256 checksum.
+### One-line scripts (if you don't use a package manager)
+
+These download the same release archive and verify its SHA-256 checksum.
 
 ```powershell
 irm https://raw.githubusercontent.com/muzijin701/matlab-shell/main/install.ps1 | iex
@@ -57,11 +61,11 @@ curl -fsSL https://raw.githubusercontent.com/muzijin701/matlab-shell/main/instal
 - Package-manager and script installs use `~/.matlab-shell`. Portable archives use the `data/` folder beside the program.
 - Upgrade through the same channel you installed from. For a portable copy, extract the new version into a new folder, copy your old `data/`, and keep the old folder until you've verified the new copy. Data from `0.2.1` and earlier is not moved automatically. See [upgrading older versions](docs/user-guide.en.md#upgrading-older-versions).
 - Enter `.info` at the `>>` prompt to find your active data, configuration, and log paths.
-- **Uninstall**: For package-manager installs, run `scoop uninstall muzijin701/matlab-shell` or `brew uninstall matlab-shell`. For one-line script installs, remove `%LOCALAPPDATA%\Programs\matlab-shell` (Windows) or `~/.local/share/matlab-shell` and `~/.local/bin/msh*` (macOS / Linux); delete `~/.matlab-shell` as well if you want to remove settings and history. For portable copies, delete the extracted folder.
+- **Uninstall.** For package-manager installs, run `scoop uninstall muzijin701/matlab-shell` or `brew uninstall matlab-shell`. For one-line script installs, remove `%LOCALAPPDATA%\Programs\matlab-shell` on Windows. On macOS and Linux, remove `~/.local/share/matlab-shell`, `~/.local/bin/msh`, and `~/.local/bin/matlab-shell`. Delete `~/.matlab-shell` as well if you want to remove settings and history. For portable copies, delete the extracted folder.
 
 ## FAQ
 
 - **MATLAB not found?** Run `msh --matlab-root "your MATLAB install directory"`.
 - **Running a batch job?** `msh` is interactive only. Use MATLAB's own `matlab -batch` for batch jobs.
 
-[User guide and troubleshooting](docs/user-guide.en.md) · [Source setup and development (Chinese)](docs/development.md) · [Glossary](GLOSSARY.md)
+[User guide and troubleshooting](docs/user-guide.en.md) · [Source setup and development](docs/development.en.md) · [Glossary](GLOSSARY.en.md) · [Changelog](CHANGELOG.en.md) · [MIT License](LICENSE)
