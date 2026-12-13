@@ -264,6 +264,10 @@ def resolve_data_dir(
         info = candidate.lstat()
     except FileNotFoundError:
         info = None
+    except NotADirectoryError:
+        raise MatlabConfigError(
+            f"Parent path for Data Directory '{candidate}' is not a directory."
+        ) from None
     except OSError as exc:
         raise MatlabConfigError(f"Unable to inspect Data Directory '{candidate}': {exc}") from exc
 
@@ -291,6 +295,10 @@ def resolve_data_dir(
                     f"Parent directory does not exist for Data Directory '{candidate}'."
                 ) from None
             ancestor = ancestor.parent
+        except NotADirectoryError:
+            raise MatlabConfigError(
+                f"Parent path for Data Directory '{candidate}' is not a directory."
+            ) from None
         except OSError as exc:
             raise MatlabConfigError(
                 f"Unable to inspect parent directory '{ancestor}' for Data Directory '{candidate}': {exc}"
