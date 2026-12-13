@@ -42,7 +42,7 @@ def test_real_matlab_interactive_repl_flow(tmp_path: Path) -> None:
         ],
         clear_screen=lambda: cleared.append(True),
     )
-    loc = DataLocation(root=tmp_path / "data", source="portable")
+    loc = DataLocation(root=tmp_path / "data")
 
     code = run_repl(
         backend=RealSessionBackend(),
@@ -62,7 +62,7 @@ def test_real_matlab_interactive_repl_flow(tmp_path: Path) -> None:
     assert "double" in out_text
     assert cleared == [True]
     assert f"Session CWD:   {subdir}" in out_text
-    assert f"Data Dir:      {loc.root} (portable)" in out_text
+    assert f"Data Dir:      {loc.root}\n" in out_text
     err_text = panels.status_stream.getvalue()
     assert UNSUPPORTED_KEYBOARD_MESSAGE in err_text
     assert UNSUPPORTED_INPUT_MESSAGE in err_text

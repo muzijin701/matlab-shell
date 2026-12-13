@@ -1,4 +1,5 @@
 """Verify exact release assets and run an offline installer smoke test."""
+
 from __future__ import annotations
 
 import argparse
@@ -6,10 +7,29 @@ import hashlib
 import os
 import shutil
 import subprocess
+import tarfile
 import tempfile
+import zipfile
 from pathlib import Path
 
 SUFFIXES = ("windows-x86_64.zip", "macos-arm64.tar.gz", "linux-x86_64.tar.gz")
+
+
+def verify_archive_has_no_data(archive: Path) -> None:
+    """Reject any release archive that contains a bundled `data/` directory or entry."""
+    if archive.name.endswith(".zip"):
+        with zipfile.ZipFile(archive) as zf:
+            names = zf.namelist()
+    elif archive.name.endswith(".tar.gz"):
+        with tarfile.open(archive, "r:gz") as tf:
+            names = tf.getnames()
+    else:
+        raise ValueError(f"Unsupported archive format: {archive.name}")
+
+    for raw_name in names:
+        normalized = raw_name.replace("\\", "/").lstrip("./")
+        if normalized == "data" or normalized.startswith("data/"):
+            raise ValueError(f"Release archive {archive.name} must not bundle 'data/': {raw_name}")
 
 
 def collect(version: str, artifacts: Path, destination: Path) -> None:
@@ -52,6 +72,7 @@ def collect(version: str, artifacts: Path, destination: Path) -> None:
 
 
 def smoke(archive: Path, version: str) -> None:
+    verify_archive_has_no_data(archive)
     checkout = Path(__file__).resolve().parents[1]
     windows = os.name == "nt"
     suffix = ".exe" if windows else ""
@@ -61,6 +82,7 @@ def smoke(archive: Path, version: str) -> None:
         install = home / "program"
         installed_data = home / ".matlab-shell"
         bin_dir = home / "bin"
+        custom_data = root / "custom-data"
         installed_data.mkdir(parents=True)
         history = installed_data / "history.txt"
         history.write_bytes(b"test marker\n")
@@ -87,16 +109,53 @@ def smoke(archive: Path, version: str) -> None:
             subprocess.run(installer, env=env, cwd=root, check=True)
             if marker.read_text(encoding="utf-8") != f"matlab-shell {version}\n":
                 raise ValueError("Install did not replace the old program")
-            if (install / "data").exists() or history.read_bytes() != b"test marker\n":
-                raise ValueError("Install changed the disposable user data or kept portable data")
+            if os.path.lexists(install / "data") or history.read_bytes() != b"test marker\n":
+                raise ValueError("Install changed the disposable user data or created data/")
             entry_dir = install if windows else bin_dir
             for entry in ("msh", "matlab-shell"):
-                args = [str(entry_dir / f"{entry}{suffix}"), "--version"]
-                result = subprocess.run(
-                    args, env=env, cwd=root, check=True, capture_output=True, text=True
+                exe_path = str(entry_dir / f"{entry}{suffix}")
+                for flag in ("--version", "-v"):
+                    result = subprocess.run(
+                        [exe_path, flag],
+                        env=env,
+                        cwd=root,
+                        check=True,
+                        capture_output=True,
+                        text=True,
+                    )
+                    if not result.stdout.strip().endswith(f" {version}"):
+                        raise ValueError(f"Unexpected {entry} {flag} output: {result.stdout!r}")
+
+                paths_result = subprocess.run(
+                    [exe_path, "--paths"],
+                    env=env,
+                    cwd=root,
+                    check=True,
+                    capture_output=True,
+                    text=True,
                 )
-                if not result.stdout.strip().endswith(f" {version}"):
-                    raise ValueError(f"Unexpected {entry} version: {result.stdout!r}")
+                if str(installed_data.resolve()) not in paths_result.stdout:
+                    raise ValueError(
+                        f"Unexpected {entry} --paths output: {paths_result.stdout!r}"
+                    )
+
+                custom_paths = subprocess.run(
+                    [exe_path, "--data-dir", str(custom_data), "--paths"],
+                    env=env,
+                    cwd=root,
+                    check=True,
+                    capture_output=True,
+                    text=True,
+                )
+                if str(custom_data.resolve()) not in custom_paths.stdout:
+                    raise ValueError(
+                        f"Unexpected {entry} --data-dir --paths output: {custom_paths.stdout!r}"
+                    )
+
+            if (installed_data / "config.json").exists() or (installed_data / "logs").exists():
+                raise ValueError("Read-only queries created config.json or logs/")
+            if custom_data.exists():
+                raise ValueError("Read-only --data-dir --paths created target directory")
 
 
 if __name__ == "__main__":

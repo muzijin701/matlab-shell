@@ -26,30 +26,38 @@ _Avoid_: Scope, environment, memory
 The active **Session**'s current MATLAB folder, as reported by `pwd`.
 
 **Program Directory**:
-The read-only installation or extraction folder containing the `matlab-shell` executables and bundled runtime, separate from user data.
-_Avoid_: App folder, working directory, portable root
+The installed or unpacked folder containing the `matlab-shell` executables, bundled runtime, and license notices. The application runs with read-only access to it and keeps personal settings, history, and logs elsewhere.
+_Avoid_: Portable app directory, working directory, portable root
 
 **Data Directory**:
-The single local root folder storing application configuration, **Command History**, and diagnostic logs, resolved via **Portable Mode** first and **Installed Mode** otherwise.
-_Avoid_: Config directory, cache directory, state directory
+The single user data root storing `matlab-shell` configuration, **Command History**, and **Application Logs**, located by default at `~/.matlab-shell` under the user's home directory (and overridable via `--data-dir`), shared identically across all installation and unpacking channels.
+_Avoid_: Portable data directory, installed data directory, config directory, cache directory, state directory
 
-**Release Archive**:
-The bundled program and runtime for one release and platform, shared by package managers, installer scripts, and manual downloads.
-_Avoid_: Separate installer package, separate portable package
+**Application Log**:
+Diagnostic information recorded for troubleshooting (stored in `<Data Directory>/logs/app.log`), kept separate from **Command History**.
+_Avoid_: User history, activity history
+
+**Configuration Schema Version**:
+An independent positive integer identifying the structure of `config.json`, incremented only when the configuration schema changes and decoupled from application release versions.
+_Avoid_: Application version, config revision date
+
+**Appearance Mode**:
+The terminal UI color-scheme preference (`system`, `light`, or `dark`), persisted under `ui.appearance` in `config.json`.
+_Avoid_: Theme, skin, color scheme
+
+**No-Install Version**:
+A copy of `matlab-shell` that runs directly after the user extracts the **Release Package**. By default, it shares the same **Data Directory** as an installed copy for the same user.
+_Avoid_: Portable version, portable edition
+
+**Release Package**:
+The single standalone archive (`.zip` or `.tar.gz`) built for one version and one platform without any bundled user data directory, shared by manual unpacking, installer scripts, Scoop, and Homebrew.
+_Avoid_: Complete bundle, standalone release package, release archive, portable package
 
 **Build Staging Directory**:
 A private, temporary workspace for an in-progress build. Its files are not ready for distribution.
 
 **Build Output Directory**:
-The replaceable output of the last successful local build. It is not a **Data Directory**.
-
-**Portable Mode**:
-Self-contained storage mode enabled when the **Program Directory** contains a `data/` subfolder (default after unpacking a **Release Archive** and opt-in for local source checkouts). Its presence locks the application to Portable Mode; if it is unsafe or unwritable, startup fails instead of falling back to **Installed Mode**.
-_Avoid_: Green edition, single-folder mode
-
-**Installed Mode**:
-Separated storage mode where the **Program Directory** has no bundled `data/` subfolder and the **Data Directory** lives in the user's home folder (`~/.matlab-shell`), so upgrades preserve user data.
-_Avoid_: Global install mode, system mode
+The replaceable output of the last successful local build (`dist/`). It is not a **Data Directory**.
 
 **Files Pane**:
 The area of the interactive terminal interface that shows the local directory tree rooted at the **Session Working Directory**.

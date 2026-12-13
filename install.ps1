@@ -6,11 +6,13 @@ $InstallDir = if ($env:MATLAB_SHELL_INSTALL_DIR) { $env:MATLAB_SHELL_INSTALL_DIR
 $LocalArchive = $env:MATLAB_SHELL_ARCHIVE
 $NoModifyPath = $env:MATLAB_SHELL_NO_MODIFY_PATH -eq "1"
 
-$archRaw = $env:PROCESSOR_ARCHITECTURE
-if ($archRaw -eq "ARM64") {
+$ArchRaw = if ($env:PROCESSOR_ARCHITEW6432) { $env:PROCESSOR_ARCHITEW6432 } else { $env:PROCESSOR_ARCHITECTURE }
+if ($ArchRaw -eq "ARM64") {
     $Arch = "arm64"
-} else {
+} elseif ($ArchRaw -in @("AMD64", "x86_64")) {
     $Arch = "x86_64"
+} else {
+    throw "Unsupported Windows architecture '$ArchRaw'. No compatible release package is available."
 }
 
 $TempDir = Join-Path ([System.IO.Path]::GetTempPath()) ("matlab-shell-install-" + [System.Guid]::NewGuid().ToString("N"))
@@ -23,10 +25,23 @@ try {
         $ReleaseApi = "https://api.github.com/repos/$Repo/releases/latest"
         Write-Host "Fetching latest release metadata from $Repo..."
         $Release = Invoke-RestMethod -Uri $ReleaseApi -Headers @{ "User-Agent" = "matlab-shell-installer" }
-        $Pattern = "windows-$Arch\.zip$"
-        $Asset = $Release.assets | Where-Object { $_.name -match $Pattern } | Select-Object -First 1
+        $Asset = $Release.assets | Where-Object { $_.name -match "windows-$Arch\.zip$" } | Select-Object -First 1
+        if (-not $Asset -and $Arch -eq "arm64") {
+            $BuildNumber = 0
+            try {
+                $BuildNumber = [int](Get-ItemProperty "HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion" -ErrorAction Stop).CurrentBuildNumber
+            } catch {
+                $BuildNumber = [System.Environment]::OSVersion.Version.Build
+            }
+            if ($BuildNumber -ge 22000) {
+                $Asset = $Release.assets | Where-Object { $_.name -match "windows-x86_64\.zip$" } | Select-Object -First 1
+                if ($Asset) {
+                    Write-Host "Note: No native windows-arm64 package found; falling back to windows-x86_64 via Windows x64 emulation."
+                }
+            }
+        }
         if (-not $Asset) {
-            throw "No Windows release asset matching '$Pattern' found in latest release of $Repo."
+            throw "No compatible Windows release asset found for architecture '$Arch' in latest release of $Repo."
         }
         $SumsAsset = $Release.assets | Where-Object { $_.name -eq "SHA256SUMS.txt" } | Select-Object -First 1
         if (-not $SumsAsset) {
@@ -62,11 +77,6 @@ try {
     New-Item -ItemType Directory -Force -Path $ExtractDir | Out-Null
     Write-Host "Extracting archive..."
     Expand-Archive -Path $ArchivePath -DestinationPath $ExtractDir -Force
-
-    $BundledDataDir = Join-Path $ExtractDir "data"
-    if (Test-Path -LiteralPath $BundledDataDir) {
-        Remove-Item -LiteralPath $BundledDataDir -Recurse -Force
-    }
 
     foreach ($Executable in @("msh.exe", "matlab-shell.exe")) {
         if (-not (Test-Path -LiteralPath (Join-Path $ExtractDir $Executable) -PathType Leaf)) {
@@ -145,7 +155,7 @@ try {
     Write-Host "Installed matlab-shell successfully!"
     Write-Host "Program directory: $InstallDir"
     Write-Host "Data directory:    $HOME\.matlab-shell"
-    Write-Host ('Run: msh (or & "{0}" --version)' -f $MshExe)
+    Write-Host ('Run: msh (or & "{0}" --version / --paths)' -f $MshExe)
 } finally {
     if (Test-Path -LiteralPath $TempDir) {
         Remove-Item -LiteralPath $TempDir -Recurse -Force -ErrorAction SilentlyContinue

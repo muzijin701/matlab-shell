@@ -3,12 +3,14 @@
 from __future__ import annotations
 
 import asyncio
+import datetime
 import io
 import logging
+import os
 import re
 import time
 from collections import deque
-from collections.abc import Callable, Sequence
+from collections.abc import Callable, Iterable, Sequence
 from concurrent.futures import Future
 from dataclasses import dataclass
 from pathlib import Path
@@ -64,7 +66,14 @@ from matlab_shell.config import AppConfig, ConfigStore
 from matlab_shell.config import EditingMode as ConfigEditingMode
 from matlab_shell.discovery import MatlabInstallation
 from matlab_shell.errors import MatlabShellError
-from matlab_shell.paths import DataLocation
+from matlab_shell.paths import (
+    REPLACE_ATTEMPTS,
+    REPLACE_RETRY_SECONDS,
+    DataLocation,
+    ensure_private_dir,
+    is_unsafe_link,
+    open_nofollow,
+)
 from matlab_shell.repl import build_repl_key_bindings, run_repl
 from matlab_shell.session_state import SessionState, StateRequest, WorkspaceVariable
 from matlab_shell.tui_clipboard import SystemClipboard
@@ -77,13 +86,13 @@ from matlab_shell.tui_files import (
     write_text_file,
 )
 from matlab_shell.tui_theme import (
-    ThemeMode,
+    AppearanceMode,
+    appearance_mode_label,
     build_tui_style,
-    next_theme_mode,
+    next_appearance_mode,
     resolve_color_depth,
     resolve_is_dark,
     system_dark,
-    theme_mode_label,
 )
 
 logger = logging.getLogger(__name__)
@@ -717,6 +726,73 @@ def _make_rounded_pane(
     return HSplit([top_row, middle_row, bottom_row], height=height)
 
 
+class SafeFileHistory(FileHistory):
+    """Symlink-safe, `0o600`, multi-instance-tolerant command history file."""
+
+    def __init__(self, filename: Path) -> None:
+        self._path = Path(filename)
+        super().__init__(str(filename))
+
+    def _open_with_retry(self, flags: int, mode: int = 0o600) -> int:
+        for attempt in range(REPLACE_ATTEMPTS):
+            try:
+                return open_nofollow(self._path, flags, mode)
+            except PermissionError:
+                if attempt + 1 == REPLACE_ATTEMPTS:
+                    raise
+                time.sleep(REPLACE_RETRY_SECONDS * (attempt + 1))
+        raise PermissionError(f"Could not open history file: {self._path}")
+
+    def load_history_strings(self) -> Iterable[str]:
+        strings: list[str] = []
+        lines: list[str] = []
+
+        def add() -> None:
+            if lines:
+                strings.append("".join(lines)[:-1])
+
+        if is_unsafe_link(self._path):
+            logger.warning("Refusing symlink or junction history file: %s", self._path)
+            return []
+        try:
+            fd = self._open_with_retry(os.O_RDONLY)
+        except FileNotFoundError:
+            return []
+        except OSError as exc:
+            logger.warning("Failed to read history file %s: %s", self._path, exc)
+            return []
+
+        try:
+            with os.fdopen(fd, "rb") as handle:
+                for line_bytes in handle:
+                    line = line_bytes.decode("utf-8", errors="replace")
+                    if line.startswith("+"):
+                        lines.append(line[1:])
+                    else:
+                        add()
+                        lines = []
+                add()
+        except OSError as exc:
+            logger.warning("Failed while reading history file %s: %s", self._path, exc)
+        return reversed(strings)
+
+    def store_string(self, string: str) -> None:
+        chunks = [f"\n# {datetime.datetime.now()}\n"]
+        chunks.extend(f"+{line}\n" for line in string.split("\n"))
+        payload = "".join(chunks).encode("utf-8", errors="replace")
+        try:
+            ensure_private_dir(self._path.parent)
+            if is_unsafe_link(self._path):
+                logger.warning("Refusing symlink or junction history file: %s", self._path)
+                return
+            fd = self._open_with_retry(os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
+            with os.fdopen(fd, "ab") as handle:
+                handle.write(payload)
+                handle.flush()
+        except OSError as exc:
+            logger.warning("Failed to append command history %s: %s", self._path, exc)
+
+
 class TerminalPanels:
     """Single-terminal panel interface uniting Files, Workspace, Editor, and Command Area."""
 
@@ -733,8 +809,8 @@ class TerminalPanels:
         refresh_interval: float = 1.0,
         clipboard: Clipboard | None = None,
         installation: MatlabInstallation | None = None,
-        theme_mode: ThemeMode = "system",
-        on_theme_change: Callable[[ThemeMode], Any] | None = None,
+        appearance_mode: AppearanceMode = "system",
+        on_appearance_change: Callable[[AppearanceMode], Any] | None = None,
         detect_dark: Callable[[], bool] = system_dark,
     ) -> None:
         self._inputs: Queue[Any] = Queue()
@@ -747,10 +823,10 @@ class TerminalPanels:
         self._pending: StateRequest | None = None
         self._state_error: str | None = None
         self._user_editing_mode: ConfigEditingMode = editing_mode
-        self._on_theme_change = on_theme_change
+        self._on_appearance_change = on_appearance_change
         self._detect_dark = detect_dark
-        self._theme_mode: ThemeMode = theme_mode
-        self._is_dark = resolve_is_dark(self._theme_mode, detect_dark=self._detect_dark)
+        self._appearance_mode: AppearanceMode = appearance_mode
+        self._is_dark = resolve_is_dark(self._appearance_mode, detect_dark=self._detect_dark)
         self._style = build_tui_style(self._is_dark)
 
         self._awaiting = False
@@ -783,7 +859,7 @@ class TerminalPanels:
         self.error_stream = _PanelOutput(self._queue_diagnostic)
         self.status_stream = _PanelOutput(self._queue_status_or_diagnostic)
 
-        history_path.parent.mkdir(parents=True, exist_ok=True)
+        ensure_private_dir(history_path.parent)
         self._command_lexer = PygmentsLexer(MatlabLexer)
         self._transcript_lexer = _TranscriptLexer()
         self.transcript_buffer = Buffer(read_only=True)
@@ -806,7 +882,7 @@ class TerminalPanels:
             get_line_prefix=self._command_line_prefix,
             height=self._command_input_height,
             dont_extend_height=True,
-            history=FileHistory(str(history_path)),
+            history=SafeFileHistory(history_path),
             lexer=self._command_lexer,
             accept_handler=self._accept,
             read_only=Condition(lambda: not self._awaiting or self._pending_confirm is not None),
@@ -1597,19 +1673,19 @@ class TerminalPanels:
 
         return click
 
-    def _cycle_theme(self) -> None:
-        next_mode = next_theme_mode(self._theme_mode)
-        if self._on_theme_change is not None:
+    def _cycle_appearance(self) -> None:
+        next_mode = next_appearance_mode(self._appearance_mode)
+        if self._on_appearance_change is not None:
             try:
-                self._on_theme_change(next_mode)
+                self._on_appearance_change(next_mode)
             except (OSError, MatlabShellError) as exc:
-                logger.warning("Failed to persist theme change (%s): %s", next_mode, exc)
-        self._theme_mode = next_mode
+                logger.warning("Failed to persist appearance change (%s): %s", next_mode, exc)
+        self._appearance_mode = next_mode
         is_dark = resolve_is_dark(next_mode, detect_dark=self._detect_dark)
         if is_dark != self._is_dark:
             self._is_dark = is_dark
             self._style = build_tui_style(is_dark)
-        self._set_flash(f"Theme: {theme_mode_label(next_mode)}")
+        self._set_flash(f"Appearance: {appearance_mode_label(next_mode)}")
 
     def _status(self) -> StyleAndTextTuples:
         now = time.monotonic()
@@ -1659,8 +1735,8 @@ class TerminalPanels:
 
         theme_pill = (
             "class:status.theme",
-            f" {theme_mode_label(self._theme_mode)} ",
-            self._mouse_action(self._cycle_theme, during_confirmation=True),
+            f" {appearance_mode_label(self._appearance_mode)} ",
+            self._mouse_action(self._cycle_appearance, during_confirmation=True),
         )
         left_cells = sum(get_cwidth(fragment[1]) for fragment in left_fragments)
         theme_cells = get_cwidth(theme_pill[1])
@@ -2931,15 +3007,18 @@ def run_tui(
     no_figure: bool,
     attach_name: str | None,
     sync_cwd_on_attach: bool,
+    startup_warnings: Sequence[str] = (),
 ) -> int:
     panels = TerminalPanels(
         cwd=cwd,
         history_path=data_location.history_path,
         editing_mode=config.ui.editing_mode,
         installation=installation,
-        theme_mode=config.ui.theme,
-        on_theme_change=config_store.update_theme,
+        appearance_mode=config.ui.appearance,
+        on_appearance_change=config_store.update_appearance,
     )
+    for warning in startup_warnings:
+        panels.status_stream.write(f"{warning}\n")
     return panels.run(
         lambda: run_repl(
             backend=backend,

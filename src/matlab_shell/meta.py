@@ -258,7 +258,7 @@ def dispatch_meta_command(
         )
         if data_location is not None:
             lines += (
-                f"Data Dir:      {data_location.root} ({data_location.source})\n"
+                f"Data Dir:      {data_location.root}\n"
                 f"Config:        {data_location.config_path}\n"
                 f"Log:           {data_location.app_log_path}\n"
             )

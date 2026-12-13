@@ -43,3 +43,12 @@ def test_extract_release_notes_rejects_invalid_sections(tmp_path: Path, english:
 
     with pytest.raises(ValueError, match=r"CHANGELOG\.en\.md: .* v0\.3\.1"):
         release_notes("v0.3.1", tmp_path)
+
+
+def test_repo_changelogs_extract_current_v0_4_0() -> None:
+    repo_root = Path(__file__).resolve().parents[1]
+    notes = release_notes("v0.4.0", repo_root)
+    assert "## 简体中文" in notes
+    assert "## English" in notes
+    assert "--data-dir" in notes
+    assert "ui.appearance" in notes

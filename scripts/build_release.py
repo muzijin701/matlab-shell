@@ -53,22 +53,6 @@ def _validate_old_dist(destination: Path) -> None:
     if _linked(info) or not stat.S_ISDIR(info.st_mode):
         raise ValueError(f"Build output must be a real directory: {destination}")
 
-    def check_data(data: Path) -> None:
-        try:
-            data_info = data.lstat()
-        except FileNotFoundError:
-            return
-        if _linked(data_info) or not stat.S_ISDIR(data_info.st_mode) or next(data.iterdir(), None):
-            raise ValueError(f"Preserving portable data; move it out of dist before building: {data}")
-
-    check_data(destination / "data")
-    for child in destination.iterdir():
-        child_info = child.lstat()
-        if _linked(child_info):
-            raise ValueError(f"Refusing to replace dist containing a link: {child}")
-        if child.name != "data" and stat.S_ISDIR(child_info.st_mode):
-            check_data(child / "data")
-
 
 def _publish_dist(staged: Path, destination: Path) -> None:
     """Replace generated files only after a complete build; restore a previous dist on failure."""
@@ -196,7 +180,8 @@ coll = COLLECT(
         entry = bundle_dir / f"{name}{suffix}"
         if not entry.is_file() or entry.stat().st_size == 0:
             raise ValueError(f"Missing or empty bundle executable: {entry}")
-    (bundle_dir / "data").mkdir()
+    if os.path.lexists(bundle_dir / "data"):
+        raise ValueError(f"Release package must not contain bundled data directory: {bundle_dir / 'data'}")
     (bundle_dir / ".matlab-shell-install").write_text(
         f"matlab-shell {version}\n",
         encoding="utf-8",
@@ -204,7 +189,6 @@ coll = COLLECT(
     if platform.system() == "Windows":
         archive_path = dist_dir / f"{bundle_name}.zip"
         with zipfile.ZipFile(archive_path, "w", compression=zipfile.ZIP_DEFLATED) as zf:
-            zf.writestr(zipfile.ZipInfo("data/"), "")
             for item in sorted(bundle_dir.rglob("*")):
                 if item.is_file():
                     zf.write(item, arcname=item.relative_to(bundle_dir).as_posix())

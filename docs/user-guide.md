@@ -8,7 +8,7 @@
 
 ## 一、安装与验证
 
-常规安装只需按 [README 的安装步骤](../README.md#安装) 操作。使用 `msh --version` 确认命令可用。
+常规安装只需按 [README 的安装步骤](../README.md#安装) 操作。使用 `msh --version`（或 `msh -v`）和 `msh --paths` 确认命令与路径可用。
 
 若通过 `MATLAB_SHELL_INSTALL_DIR` 自定义一键脚本的安装位置，请选择空目录或原有的 `matlab-shell` 安装目录。脚本不会覆盖含其他文件的目录。
 
@@ -73,6 +73,9 @@
 | 连接并同步工作目录 | `msh --attach MySession --cd` | 把 MATLAB 当前目录切换到终端目录 |
 | 临时指定 MATLAB 路径 | `msh --matlab-root "C:\Program Files\MATLAB\R2026a"` | 临时覆盖默认自动查找路径 |
 | 开关原生绘图窗口 | `msh --no-figure` / `msh --figure` | 禁止或强制开启 MATLAB Figure 弹窗 |
+| 指定本次数据目录 | `msh --data-dir ./my-data` | 临时使用指定目录存放配置、历史与日志（相对路径按当前目录解析） |
+| 查看程序与数据路径 | `msh --paths` / `msh --data-dir ./my-data --paths` | 只读查询程序目录、数据目录、配置与日志路径并退出（无需交互终端） |
+| 查看版本或帮助 | `msh -v` / `msh --version` / `msh -h` / `msh --help` | 只读输出版本或帮助后退出（不创建或修改任何文件） |
 
 > 提示：`msh` 仅支持交互式终端。无交互脚本或管道请直接使用 MATLAB 自带的 `matlab -batch`。
 
@@ -118,31 +121,32 @@
 
 ## 六、数据目录与配置（一般无需设置）
 
-开箱即用。`matlab-shell` 将只读的**程序目录**与**数据目录**分离，首次启动会在数据目录创建 `config.json` 和命令历史。独立压缩包内置空 `data/` 文件夹（**便携模式**）；包管理器和安装脚本会移除 `data/` 并使用 `~/.matlab-shell`（Windows：`%USERPROFILE%\.matlab-shell`）。一键脚本默认将程序装到 Windows 的 `%LOCALAPPDATA%\Programs\matlab-shell` 或 macOS / Linux 的 `~/.local/share/matlab-shell`，后者在 `~/.local/bin` 中创建命令链接。只要程序目录旁存在 `data/` 就会锁定便携模式；若其不安全或不可写，程序会启动失败而不会回退用户目录。源码开发可在仓库根目录手动创建 `data/` 启用便携模式。
+开箱即用。`matlab-shell` 将只读的**程序目录**与**数据目录**分离，首次正常启动会在数据目录创建 `config.json` 和**命令历史**。对同一系统用户，**免安装版**、一键脚本（Windows 默认 `%LOCALAPPDATA%\Programs\matlab-shell`，macOS / Linux 默认 `~/.local/share/matlab-shell` 并在 `~/.local/bin` 创建链接）、Scoop、Homebrew 和源码运行默认都使用 `~/.matlab-shell`（Windows：`%USERPROFILE%\.matlab-shell`），程序旁新建 `data/` 不会改变数据位置。
 
-### 升级旧版本
+需要隔离测试或多套配置时，可传 `--data-dir <路径>`（不提供同类环境变量）。相对路径以发出命令时的工作目录为准；目标路径拒绝符号链接与 Windows 重解析点，不可写或非法时直接报错退出，不会静默回退到默认目录。`--help`/`-h`、`--version`/`-v` 和 `--paths` 为纯只读查询，无需交互终端，也不会创建目录、探测文件或改写配置。
 
-从 0.2.1 或更早版本升级时，旧版 `config.toml`、`appearance.json` 和旧系统目录中的数据不会自动迁移。旧数据可能在：
+- **多开支持**：`matlab-shell` 允许多实例同时运行，配置写入、命令历史追加和运行日志轮换均兼容并发访问。
+- **权限隔离**：macOS / Linux 自动以 `0700`/`0600` 创建并收紧应用自有目录与敏感文件（不跟随符号链接）；Windows 默认依托用户主目录隔离，当 `--data-dir` 指向用户主目录之外时会在启动时提示核对目录权限。
 
-- Windows：`%APPDATA%\matlab-shell` 或 `%LOCALAPPDATA%\matlab-shell`。
-- macOS：`~/Library/Application Support/matlab-shell`。
-- Linux：`~/.config/matlab-shell` 或 `~/.local/share/matlab-shell`。
+### 升级与旧数据迁移
 
-请保留旧目录。参照下面的示例，把仍需要的设置手动填入新生成的 `config.json`，不要直接覆盖它。曾用 Windows 旧版脚本安装且终端仍打开旧版时，从用户 `PATH` 中移除 `%LOCALAPPDATA%\matlab-shell\bin`，再开新终端验证 `msh --version`。
+- **已在 `~/.matlab-shell` 中的用户**：无需搬动目录。原有 `version: 1` 的 `config.json`（含 `ui.theme`）会在首次正常启动时自动校验并原地原子升级为 `version: 2`（迁入 `ui.appearance`，不生成备份文件）。
+- **旧版便携 `data/`（`0.3.0`–`0.3.1`）用户**：新版不再扫描或自动搬移程序旁的 `data/`。请先退出 `matlab-shell`，备份旧 `data/`（若 `~/.matlab-shell` 已有数据请分别备份），将需要保留的 `config.json` 和 `history.txt` 手动复制到 `~/.matlab-shell`，启动新版确认正常后再决定是否删除旧程序文件夹。
+- **更早版本（`0.2.1` 及以前）**：旧版 `config.toml`、`appearance.json` 与旧系统目录（Windows `%APPDATA%\matlab-shell` / `%LOCALAPPDATA%\matlab-shell`，macOS `~/Library/Application Support/matlab-shell`，Linux `~/.config/matlab-shell` / `~/.local/share/matlab-shell`）不会自动迁移，请参考下方示例在新 `config.json` 中手动补填所需配置。若旧版 Windows 脚本安装仍占优先，请从用户 `PATH` 中移除 `%LOCALAPPDATA%\matlab-shell\bin` 后重开终端。
 
 ### 配置和日志
 
-配置项均可省略；切换界面主题时会自动保存：
+`config.json` 的 `version` 为独立正整数**配置格式版本**（当前为 `2`）。配置项均可省略，切换界面**外观模式**时会自动原子写回：
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "matlab": {
     "root": "C:\\Program Files\\MATLAB\\R2026a",
     "no_figure": false
   },
   "ui": {
-    "theme": "system",
+    "appearance": "system",
     "editing_mode": "emacs"
   },
   "logging": {
@@ -151,9 +155,9 @@
 }
 ```
 
-查找 MATLAB 的优先级为：`--matlab-root` 参数 > `MATLAB_SHELL_ROOT` / `MATLAB_ROOT` 环境变量 > `config.json` > `PATH` > 系统默认安装目录 / Windows 注册表（自动选最新可用版本）。`config.json` 损坏或版本不受支持时，程序会报错且不会覆盖文件。
+查找 MATLAB 的优先级为：`--matlab-root` 参数 > `MATLAB_SHELL_ROOT` / `MATLAB_ROOT` 环境变量 > `config.json` > `PATH` > 系统默认安装目录 / Windows 注册表（自动选最新可用版本）。`config.json` 损坏、存在未知键/重复键或格式版本高于当前软件支持上限（如 `> 2`）时，程序会保留原文件不动并停止启动；用户可按提示定位行号/键名修复后重试，或改名备份后重启生成默认配置，无需删除整个数据目录。
 
-诊断日志写入数据目录的 `logs/app.log`；文件达到 1 MiB 后会轮换为 `app.log.prev`。日志不会写入标准输出或错误输出，也不会记录 MATLAB 代码、执行结果、工作区变量值或编辑器文件内容。可在配置的 `logging.level` 或环境变量 `MATLAB_SHELL_LOG_LEVEL` 中设置 `debug`、`info`、`warning` 或 `error`。
+**运行日志**写入数据目录的 `logs/app.log`；运行期间达到 1 MiB 后自动原子轮换为唯一一份 `app.log.prev`（总上限约 2 MiB），并始终保留**命令历史** `history.txt`。日志不会写入标准输出或错误输出，也不会记录 MATLAB 代码、执行结果、工作区变量值或编辑器文件内容。可在配置的 `logging.level` 或环境变量 `MATLAB_SHELL_LOG_LEVEL` 中设置 `debug`、`info`、`warning` 或 `error`。
 
 ---
 

@@ -84,7 +84,6 @@ fi
 UNPACK_DIR="$TMP_DIR/unpacked"
 mkdir -p "$UNPACK_DIR"
 tar -xzf "$ARCHIVE_PATH" -C "$UNPACK_DIR"
-rm -rf "$UNPACK_DIR/data"
 for executable in msh matlab-shell; do
   if [ ! -f "$UNPACK_DIR/$executable" ]; then
     echo "Error: Archive verification failed: $executable executable not found." >&2
@@ -153,7 +152,7 @@ if mkdir "$INSTALL_DIR"; then
   INSTALL_CREATED=1
 fi
 if [ "$INSTALL_CREATED" = "0" ] ||
-   ! cp -R "$UNPACK_DIR"/. "$INSTALL_DIR"/ ||
+   ! cp -RP "$UNPACK_DIR"/. "$INSTALL_DIR"/ ||
    ! chmod +x "$INSTALL_DIR/msh" "$INSTALL_DIR/matlab-shell" ||
    ! ln -snf "$INSTALL_DIR/msh" "$BIN_DIR/msh" ||
    ! ln -snf "$INSTALL_DIR/matlab-shell" "$BIN_DIR/matlab-shell"; then
@@ -179,4 +178,4 @@ fi
 echo "Installed matlab-shell successfully!"
 echo "Program directory: $INSTALL_DIR"
 echo "Data directory:    $HOME/.matlab-shell"
-echo "Run: $BIN_DIR/msh --version"
+echo "Run: $BIN_DIR/msh (or $BIN_DIR/msh --version / --paths)"

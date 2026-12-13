@@ -1,12 +1,16 @@
-"""Release collection must reject incomplete or altered platform assets."""
+"""Release collection must reject incomplete, altered, or data-bundling platform assets."""
+
 from __future__ import annotations
 
 import hashlib
+import io
+import tarfile
+import zipfile
 from pathlib import Path
 
 import pytest
 
-from scripts.verify_release import SUFFIXES, collect
+from scripts.verify_release import SUFFIXES, collect, verify_archive_has_no_data
 
 VERSION = "1.2.3"
 
@@ -57,3 +61,33 @@ def test_collect_rejects_unlisted_archive(files: tuple[Path, Path]) -> None:
     with pytest.raises(ValueError, match="expected platform set"):
         collect(VERSION, source, destination)
     assert not destination.exists()
+
+
+def test_verify_archive_has_no_data_checks_zip_and_tar(tmp_path: Path) -> None:
+    clean_zip = tmp_path / "matlab-shell-0.4.0-windows-x86_64.zip"
+    with zipfile.ZipFile(clean_zip, "w") as zf:
+        zf.writestr("msh.exe", b"exe")
+        zf.writestr("matlab-shell.exe", b"exe")
+    verify_archive_has_no_data(clean_zip)
+
+    bad_zip = tmp_path / "bad.zip"
+    with zipfile.ZipFile(bad_zip, "w") as zf:
+        zf.writestr("msh.exe", b"exe")
+        zf.writestr(zipfile.ZipInfo("data/"), "")
+    with pytest.raises(ValueError, match="must not bundle 'data/'"):
+        verify_archive_has_no_data(bad_zip)
+
+    clean_tar = tmp_path / "matlab-shell-0.4.0-linux-x86_64.tar.gz"
+    with tarfile.open(clean_tar, "w:gz") as tf:
+        info = tarfile.TarInfo("msh")
+        info.size = 3
+        tf.addfile(info, io.BytesIO(b"bin"))
+    verify_archive_has_no_data(clean_tar)
+
+    bad_tar = tmp_path / "bad.tar.gz"
+    with tarfile.open(bad_tar, "w:gz") as tf:
+        info = tarfile.TarInfo("data/config.json")
+        info.size = 2
+        tf.addfile(info, io.BytesIO(b"{}"))
+    with pytest.raises(ValueError, match="must not bundle 'data/'"):
+        verify_archive_has_no_data(bad_tar)

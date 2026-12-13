@@ -115,7 +115,7 @@ def test_meta_commands_and_decimal_number_distinction(tmp_path: Path) -> None:
         shared_sessions=("ExternalMATLAB",),
     )
     cleared: list[bool] = []
-    loc = DataLocation(root=tmp_path / "data", source="home")
+    loc = DataLocation(root=tmp_path / "data")
     panels = FakePanels(
         [
             ".help",
@@ -152,7 +152,7 @@ def test_meta_commands_and_decimal_number_distinction(tmp_path: Path) -> None:
     assert "(Workspace is empty)" in out_text
     assert "double" in out_text
     assert "Managed Session" in out_text
-    assert f"Data Dir:      {loc.root} (home)" in out_text
+    assert f"Data Dir:      {loc.root}\n" in out_text
     assert "Available Shared Sessions:" in out_text
     assert "ExternalMATLAB" in out_text
     assert "1.5000" in out_text

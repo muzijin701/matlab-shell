@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Existing release tag (e.g. v0.3.1)"
+        description: "Existing release tag (e.g. v0.4.0)"
         required: true
         type: string
 
@@ -20,7 +20,7 @@ concurrency:
 
 jobs:
   guard:
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     outputs:
       tag: ${{ steps.resolve.outputs.tag }}
 
@@ -38,25 +38,34 @@ jobs:
           fi
           echo "tag=$tag" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: refs/tags/${{ steps.resolve.outputs.tag }}
 
-      - name: Verify tag matches project version
+      - name: Verify tag matches project version and changelogs
         shell: bash
         env:
           RELEASE_TAG: ${{ steps.resolve.outputs.tag }}
         run: |
           python3 - <<'PY'
           import os
+          import re
           import tomllib
           from pathlib import Path
 
           version = tomllib.loads(Path("pyproject.toml").read_text(encoding="utf-8"))["project"]["version"]
+          init_text = Path("src/matlab_shell/__init__.py").read_text(encoding="utf-8")
+          match = re.search(r'^__version__\s*=\s*"([^"]+)"', init_text, flags=re.M)
+          if not match or match.group(1) != version:
+              raise SystemExit(
+                  f"src/matlab_shell/__init__.py version ({match.group(1) if match else 'missing'}) "
+                  f"does not match pyproject.toml version ({version})"
+              )
           expected = f"v{version}"
           if os.environ["RELEASE_TAG"] != expected:
               raise SystemExit(f"Tag {os.environ['RELEASE_TAG']} does not match project version {expected}")
           PY
+          python3 scripts/extract_release_notes.py "$RELEASE_TAG" > /dev/null
 
       - name: Reject already-published release
         env:
@@ -87,12 +96,12 @@ jobs:
     runs-on: ${{ matrix.os }}
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: refs/tags/${{ needs.guard.outputs.tag }}
 
       - name: Install uv
-        uses: astral-sh/setup-uv@v5
+        uses: astral-sh/setup-uv@d4b2f3b6ecc6e67c4457f6d3e41ec42d3d0fcb86 # v5
         with:
           python-version: "3.11"
 
@@ -100,13 +109,13 @@ jobs:
         run: uv sync --locked
 
       - name: Run Ruff
-        run: uv run ruff check .
+        run: uv run --locked ruff check .
 
       - name: Run tests
-        run: uv run pytest -m "not matlab" -v
+        run: uv run --locked pytest -m "not matlab" -v
 
       - name: Build standalone release archive
-        run: uv run python scripts/build_release.py
+        run: uv run --locked python scripts/build_release.py
 
       - name: Verify standalone release bundle
         shell: bash
@@ -115,13 +124,20 @@ jobs:
           if [ "$RUNNER_OS" = "Windows" ]; then
             exe=".exe"
           fi
+          tmp_home="$(mktemp -d)"
+          trap 'rm -rf "$tmp_home"' EXIT
           for bundle_dir in ./dist/matlab-shell-*/; do
-            test -d "$bundle_dir/data"
-            "$bundle_dir/msh$exe" --version
-            "$bundle_dir/msh$exe" --help
-            "$bundle_dir/matlab-shell$exe" --version
-            test ! -e "$bundle_dir/data/config.json"
-            test ! -e "$bundle_dir/data/logs"
+            test ! -e "$bundle_dir/data"
+            test ! -L "$bundle_dir/data"
+            HOME="$tmp_home" USERPROFILE="$tmp_home" "$bundle_dir/msh$exe" --version
+            HOME="$tmp_home" USERPROFILE="$tmp_home" "$bundle_dir/msh$exe" -v
+            HOME="$tmp_home" USERPROFILE="$tmp_home" "$bundle_dir/msh$exe" --help
+            HOME="$tmp_home" USERPROFILE="$tmp_home" "$bundle_dir/msh$exe" --paths
+            HOME="$tmp_home" USERPROFILE="$tmp_home" "$bundle_dir/matlab-shell$exe" --version
+            HOME="$tmp_home" USERPROFILE="$tmp_home" "$bundle_dir/matlab-shell$exe" -v
+            HOME="$tmp_home" USERPROFILE="$tmp_home" "$bundle_dir/matlab-shell$exe" --paths
+            test ! -e "$tmp_home/.matlab-shell"
+            test ! -e "$bundle_dir/data"
           done
 
       - name: Smoke-test installation and upgrade
@@ -135,7 +151,7 @@ jobs:
             "dist/matlab-shell-${version}-${PLATFORM_ASSET}" "$version"
 
       - name: Upload build artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: release-${{ matrix.os }}
           if-no-files-found: error
@@ -146,19 +162,19 @@ jobs:
 
   publish:
     needs: [guard, build]
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
       id-token: write
       attestations: write
 
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: refs/tags/${{ needs.guard.outputs.tag }}
 
       - name: Check out bilingual changelogs and extractor
-        uses: actions/checkout@v4
+        uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           ref: ${{ github.workflow_sha }}
           path: release-source
@@ -172,7 +188,7 @@ jobs:
             "$RELEASE_TAG" --output release-notes.md
 
       - name: Download all artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
         with:
           path: release-artifacts
 
@@ -185,7 +201,7 @@ jobs:
             "${RELEASE_TAG#v}" release-artifacts release-files
 
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2
         with:
           subject-path: release-files/*
 

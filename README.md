@@ -28,9 +28,9 @@ brew tap muzijin701/tap
 brew install matlab-shell
 ```
 
-### 手动下载
+### 手动下载（免安装版）
 
-从 [GitHub Releases](https://github.com/muzijin701/matlab-shell/releases/latest) 下载对应平台的压缩包，完整解压到单独目录，在解压目录运行对应程序：
+从 [GitHub Releases](https://github.com/muzijin701/matlab-shell/releases/latest) 下载对应平台的发布包，完整解压到单独目录，在解压目录运行对应程序：
 
 | 平台 | 文件名结尾 | 解压后运行 |
 | --- | --- | --- |
@@ -40,7 +40,7 @@ brew install matlab-shell
 
 ### 一键脚本（没有包管理器时）
 
-脚本下载同一发布包并校验 SHA-256。
+脚本下载同一发布包并校验 SHA-256。Windows ARM64 如无原生包且系统支持 x64 模拟，将提示并自动改用 `windows-x86_64.zip`。
 
 ```powershell
 irm https://raw.githubusercontent.com/muzijin701/matlab-shell/main/install.ps1 | iex
@@ -58,10 +58,10 @@ curl -fsSL https://raw.githubusercontent.com/muzijin701/matlab-shell/main/instal
 
 ## 数据与升级
 
-- 包管理器和脚本安装版使用 `~/.matlab-shell`，手动解压的便携版使用程序旁的 `data/`。
-- 升级时用原来的安装方式。便携版先解压新版到新目录，再复制旧 `data/`，确认数据可用之前保留旧目录。旧版（`0.2.1` 及更早）的数据不会自动搬迁，见[旧版迁移说明](docs/user-guide.md#升级旧版本)。
-- 在 `>>` 输入 `.info` 可查看当前数据、配置和日志的位置。
-- **卸载**。包管理器版运行 `scoop uninstall muzijin701/matlab-shell` 或 `brew uninstall matlab-shell`。一键脚本版在 Windows 删除 `%LOCALAPPDATA%\Programs\matlab-shell`，在 macOS / Linux 删除 `~/.local/share/matlab-shell`、`~/.local/bin/msh` 和 `~/.local/bin/matlab-shell`。如需清除配置和历史，再删除 `~/.matlab-shell`。便携版直接删除解压目录即可。
+- **统一数据目录**：免安装版、一键脚本、包管理器和源码运行默认都使用 `~/.matlab-shell`（Windows 为 `%USERPROFILE%\.matlab-shell`），可通过 `--data-dir <路径>` 为单次运行指定其他目录。
+- **查询位置与版本**：随时可在终端运行 `msh --paths`、`msh -v`（无需交互终端，也不会创建或修改文件），或在界面 `>>` 输入 `.info` 查看当前路径。
+- **升级**：沿用原有渠道更新程序即可。已在 `~/.matlab-shell` 中的旧版 `config.json`（`version: 1`）会在首次正常启动时自动原地升级为 `version: 2`。若此前使用旧版程序旁的 `data/`（`0.3.0`–`0.3.1`）或更早版本，见[旧版迁移说明](docs/user-guide.md#升级与旧数据迁移)。
+- **卸载与清理数据**：卸载软件默认保留个人数据。包管理器版运行 `scoop uninstall muzijin701/matlab-shell` 或 `brew uninstall matlab-shell`；一键脚本版在 Windows 删除 `%LOCALAPPDATA%\Programs\matlab-shell`，在 macOS / Linux 删除 `~/.local/share/matlab-shell`、`~/.local/bin/msh` 和 `~/.local/bin/matlab-shell`；免安装版直接删除解压目录。如需彻底清除个人配置、历史与日志，再手动删除 `~/.matlab-shell`。
 
 ## 常见问题
 

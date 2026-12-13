@@ -643,7 +643,7 @@ def test_tui_multi_shared_session_ctrl_c_and_early_eof_no_deadlock(tmp_path: Pat
 def test_interactive_requires_tty_and_tui_flag_is_removed(tmp_path: Path) -> None:
     root = make_fake_matlab_root(tmp_path, "R2026a")
     backend = FakeSessionBackend()
-    loc = DataLocation(root=tmp_path / "unused_data", source="portable")
+    loc = DataLocation(root=tmp_path / "unused_data")
     err = io.StringIO()
     result = run_cli(
         [],
@@ -675,14 +675,14 @@ def test_dual_theme_switching_cjk_status_and_error_stream_styling(tmp_path: Path
     cjk_dir.mkdir()
     data_dir = tmp_path / "data"
     data_dir.mkdir()
-    loc = DataLocation(root=data_dir, source="portable")
+    loc = DataLocation(root=data_dir)
     store = ConfigStore(loc)
     loc.config_path.write_text(
         json.dumps(
             {
-                "version": 1,
+                "version": 2,
                 "matlab": {"root": "", "no_figure": True},
-                "ui": {"theme": "system", "editing_mode": "vi"},
+                "ui": {"appearance": "system", "editing_mode": "vi"},
                 "logging": {"level": "info"},
             }
         ),
@@ -704,8 +704,8 @@ def test_dual_theme_switching_cjk_status_and_error_stream_styling(tmp_path: Path
             terminal_input=terminal,
             terminal_output=output,
             clipboard=InMemoryClipboard(),
-            theme_mode=store.load_or_create().ui.theme,
-            on_theme_change=store.update_theme,
+            appearance_mode=store.load_or_create().ui.appearance,
+            on_appearance_change=store.update_appearance,
             detect_dark=lambda: True,
         )
 
@@ -726,17 +726,17 @@ def test_dual_theme_switching_cjk_status_and_error_stream_styling(tmp_path: Path
                 # Clicking theme pill cycles Auto -> Light -> Dark and persists config.json (preserving other fields).
                 wait_until(lambda: rendered_label(panels, " Auto ") is not None)
                 click_label(panels, terminal, " Auto ")
-                wait_until(lambda: panels._theme_mode == "light" and not panels._is_dark)
+                wait_until(lambda: panels._appearance_mode == "light" and not panels._is_dark)
                 light_attrs = panels.app.renderer.style.get_attrs_for_style_str("class:editor.body")
                 assert light_attrs.color == LIGHT_PALETTE.foreground.lstrip("#")
                 saved_light = store.load_or_create()
-                assert saved_light.ui.theme == "light"
+                assert saved_light.ui.appearance == "light"
                 assert saved_light.matlab.no_figure is True
                 assert saved_light.ui.editing_mode == "vi"
 
                 click_label(panels, terminal, " Light ")
-                wait_until(lambda: panels._theme_mode == "dark" and panels._is_dark)
-                assert store.load_or_create().ui.theme == "dark"
+                wait_until(lambda: panels._appearance_mode == "dark" and panels._is_dark)
+                assert store.load_or_create().ui.appearance == "dark"
 
                 # Meta-Command errors & warnings use error/warning styles while startup info uses info.
                 terminal.send_text(".unknown\r")
@@ -778,12 +778,12 @@ def test_dual_theme_switching_cjk_status_and_error_stream_styling(tmp_path: Path
             history_path=tmp_path / "history2",
             terminal_input=terminal,
             terminal_output=DummyOutput(),
-            theme_mode="system",
-            on_theme_change=failing_persist,
+            appearance_mode="system",
+            on_appearance_change=failing_persist,
             detect_dark=lambda: True,
         )
-        panels_err._cycle_theme()
-        assert panels_err._theme_mode == "light"
+        panels_err._cycle_appearance()
+        assert panels_err._appearance_mode == "light"
         assert panels_err._is_dark is False
 
 

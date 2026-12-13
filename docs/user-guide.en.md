@@ -8,7 +8,7 @@
 
 ## 1. Installation & Setup
 
-For a regular installation, follow the [README steps](../README.en.md#install). Run `msh --version` to check the command.
+For a regular installation, follow the [README steps](../README.en.md#install). Run `msh --version` (or `msh -v`) and `msh --paths` to verify the command and directories.
 
 If you set `MATLAB_SHELL_INSTALL_DIR` for the one-line installer, choose an empty directory or an existing `matlab-shell` installation. The installer refuses to replace a directory containing unrelated files.
 
@@ -73,6 +73,9 @@ With the editor open, the Command Area usually occupies 8–16 rows and scrolls 
 | Connect and sync the working folder | `msh --attach MySession --cd` | Changes MATLAB's working folder to the terminal folder |
 | Override MATLAB folder | `msh --matlab-root "C:\Program Files\MATLAB\R2026a"` | Uses the specified MATLAB installation |
 | Toggle Figure windows | `msh --no-figure` / `msh --figure` | Suppresses or enables native Figure popups |
+| Override Data Directory | `msh --data-dir ./my-data` | Stores config, history, and logs in the specified directory for this run (relative paths resolve from launch CWD) |
+| Inspect program and data paths | `msh --paths` / `msh --data-dir ./my-data --paths` | Prints Program Directory, Data Directory, config, and log paths and exits without requiring a TTY |
+| Show version or help | `msh -v` / `msh --version` / `msh -h` / `msh --help` | Prints version or usage and exits without creating or modifying any files |
 
 > Note: `msh` supports interactive terminals only. For non-interactive scripts or pipelines, use MATLAB's built-in `matlab -batch`.
 
@@ -118,31 +121,32 @@ Type `.`-prefixed commands at `>>` to control the shell and panes:
 
 ## 6. Data Directory & Configuration
 
-Works out of the box. `matlab-shell` separates its read-only **Program Directory** from the **Data Directory**, creating `config.json` and Command History on first launch. Standalone archives ship an empty `data/` folder (**Portable Mode**); package managers and installers (Windows default `%LOCALAPPDATA%\Programs\matlab-shell`, macOS / Linux default `~/.local/share/matlab-shell` with symlinks in `~/.local/bin`) strip `data/` and store user data in `~/.matlab-shell` (Windows: `%USERPROFILE%\.matlab-shell`). The presence of `data/` locks the application to Portable Mode; if it is unsafe or not writable, startup fails rather than using the home directory. Source checkouts can also create `<repo_root>/data/` to test Portable Mode.
+Works out of the box. `matlab-shell` separates its read-only **Program Directory** from the **Data Directory**, creating `config.json` and **Command History** on first normal launch. For a given OS user, the **No-Install Version**, one-line installers (Windows default `%LOCALAPPDATA%\Programs\matlab-shell`, macOS / Linux default `~/.local/share/matlab-shell` with symlinks in `~/.local/bin`), Scoop, Homebrew, and source checkouts all default to `~/.matlab-shell` (`%USERPROFILE%\.matlab-shell` on Windows). Creating a `data/` folder beside the program does not change the data location.
 
-### Upgrading older versions
+To isolate test data or run separate profiles, pass `--data-dir <path>` (there is no parallel environment variable). Relative paths resolve from your working directory when invoking the command. Symlinks and Windows reparse points are rejected, and invalid or unwritable targets fail closed without falling back to `~/.matlab-shell`. `--help`/`-h`, `--version`/`-v`, and `--paths` are strictly read-only queries: they work without a TTY and never create directories, write probes, upgrade configs, or alter permissions.
 
-When upgrading from 0.2.1 or earlier, legacy `config.toml`, `appearance.json`, and data in the old OS folders are not migrated automatically. The old data may be in:
+- **Multiple instances**: `matlab-shell` supports running multiple instances concurrently; config writes, command history appends, and log rotation tolerate multi-process contention.
+- **Permissions**: On macOS and Linux, app-owned sensitive directories and files are created and tightened to `0700`/`0600` on normal startup without following symlinks. On Windows, user data relies on home-directory isolation, and specifying a `--data-dir` outside your home directory prints a permission check reminder on startup.
 
-- Windows: `%APPDATA%\matlab-shell` or `%LOCALAPPDATA%\matlab-shell`.
-- macOS: `~/Library/Application Support/matlab-shell`.
-- Linux: `~/.config/matlab-shell` or `~/.local/share/matlab-shell`.
+### Upgrading and migrating older data
 
-Keep the old folders. Use the example below to re-enter the settings you still need in the new `config.json` rather than overwriting it. If an old Windows script install still takes precedence, remove `%LOCALAPPDATA%\matlab-shell\bin` from your user `PATH`, open a new terminal, and check `msh --version`.
+- **Existing `~/.matlab-shell` users**: No folder move is needed. An existing `version: 1` `config.json` (with `ui.theme`) is validated and automatically upgraded in place to `version: 2` (`ui.appearance`, no backup file created) on first normal launch.
+- **Legacy portable `data/` (`0.3.0`–`0.3.1`) users**: Newer releases do not scan or move a `data/` folder beside the program. Exit `matlab-shell`, back up your old `data/` folder (and back up `~/.matlab-shell` separately if both exist), manually copy the `config.json` and `history.txt` files you want to keep into `~/.matlab-shell`, and verify the new version starts cleanly before deleting the old program folder.
+- **Earlier versions (`0.2.1` and older)**: Legacy `config.toml`, `appearance.json`, and old OS folders (Windows `%APPDATA%\matlab-shell` / `%LOCALAPPDATA%\matlab-shell`, macOS `~/Library/Application Support/matlab-shell`, Linux `~/.config/matlab-shell` / `~/.local/share/matlab-shell`) are not migrated automatically. Re-enter settings you still need in `config.json` using the example below. If an old Windows script install still takes precedence, remove `%LOCALAPPDATA%\matlab-shell\bin` from your user `PATH` and open a new terminal.
 
 ### Configuration and logs
 
-All fields are optional. Changing the UI theme saves it automatically:
+`version` in `config.json` is an independent positive integer **Configuration Schema Version** (currently `2`). All other fields are optional, and toggling the **Appearance Mode** in the UI saves automatically:
 
 ```json
 {
-  "version": 1,
+  "version": 2,
   "matlab": {
     "root": "C:\\Program Files\\MATLAB\\R2026a",
     "no_figure": false
   },
   "ui": {
-    "theme": "system",
+    "appearance": "system",
     "editing_mode": "emacs"
   },
   "logging": {
@@ -151,9 +155,9 @@ All fields are optional. Changing the UI theme saves it automatically:
 }
 ```
 
-MATLAB discovery order: `--matlab-root` > `MATLAB_SHELL_ROOT` / `MATLAB_ROOT` > `config.json` > `PATH` > OS default folders / Windows Registry (newest supported release wins). If `config.json` is corrupt or uses an unsupported version, startup reports an error without overwriting it.
+MATLAB discovery order: `--matlab-root` > `MATLAB_SHELL_ROOT` / `MATLAB_ROOT` > `config.json` > `PATH` > OS default folders / Windows Registry (newest supported release wins). If `config.json` is malformed, contains duplicate or unknown keys, or uses a newer schema version (`> 2`), startup stops without overwriting the file; fix the reported line/column or key and retry, or rename the file as a backup and restart to generate defaults without deleting the entire Data Directory.
 
-Diagnostic logs are written to `logs/app.log` inside the Data Directory. At 1 MiB, the log rotates to `app.log.prev`. Logs do not go to stdout or stderr and do not record MATLAB code, evaluation output, Workspace values, or Editor Pane contents. Set `logging.level` in the config or `MATLAB_SHELL_LOG_LEVEL` to `debug`, `info`, `warning`, or `error`.
+**Application Logs** are written to `logs/app.log` inside the Data Directory. At 1 MiB during runtime, the log atomically rotates to a single `app.log.prev` (roughly 2 MiB max) while always preserving **Command History** (`history.txt`). Logs do not go to stdout or stderr and do not record MATLAB code, evaluation output, Workspace values, or Editor Pane contents. Set `logging.level` in the config or `MATLAB_SHELL_LOG_LEVEL` to `debug`, `info`, `warning`, or `error`.
 
 ---
 

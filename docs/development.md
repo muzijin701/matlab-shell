@@ -28,7 +28,7 @@ uv run --locked pytest -m "not matlab"
 uv run --locked python scripts/build_release.py
 ```
 
-每次只构建当前平台。打包脚本在 `dist/` 同级的私有暂存目录生成压缩包、解包检查副本和 `SHA256SUMS.txt`，成功后整目录替换 `dist/`。因此成功结果不混入旧平台包；失败时保留上次成功的输出。`dist/` 是可替换的构建产物目录，不放用户数据或手工归档。若曾从 `dist/` 中的便携副本运行过，先退出程序，并将 `data/` 备份或移到 `dist/` 外。发现非空或链接的 `data/` 时，脚本会拒绝替换。若替换失败且无法恢复，脚本会打印保留上次产物的备份路径。
+每次只构建当前平台。打包脚本在 `dist/` 同级的私有暂存目录生成不含 `data/` 的发布包、解包检查副本和 `SHA256SUMS.txt`，成功后整目录替换 `dist/`。因此成功结果不混入旧平台包；失败时保留上次成功的输出。`dist/` 是可替换的构建产物目录，重新构建会清除旧 `dist/` 中的内容；如果曾将旧版程序数据或 `--data-dir` 放在 `dist/` 内，请在构建前将需要保留的文件备份到 `dist/` 之外。若替换失败且无法恢复，脚本会打印保留上次产物的备份路径。
 
 可用实际生成的发布包做隔离安装及升级检查，示例：
 
@@ -40,4 +40,4 @@ uv run --locked python scripts/verify_release.py smoke dist/<发布包文件名>
 
 ## 发版顺序
 
-版本标签必须与 `pyproject.toml` 一致。发布流程先在支持的平台构建并检查启动和升级，再按预期附件清单复核全部 SHA-256，最后公开 GitHub Release。每个平台只发一份压缩包，手动下载、Scoop、Homebrew 和安装脚本都引用对应的同一份包。Release 和校验值可下载后，才更新 Scoop 和 Homebrew 清单。
+版本标签必须与 `pyproject.toml`、`src/matlab_shell/__init__.py` 以及双语 `CHANGELOG.md` / `CHANGELOG.en.md` 一致。发布流程在编译前先完成标签、版本号与双语发布说明提取门禁，再在支持的固定版本 Runner 平台上构建并验证包内不含 `data/`、离线安装与升级以及 `--version` / `-v` / `--paths` 烟测，按预期附件清单复核全部 SHA-256 后公开 GitHub Release。每个平台只发一份共享发布包，手动下载、Scoop、Homebrew 和安装脚本都引用对应的同一份包。Release 和校验值公开后，再更新 Scoop 和 Homebrew 软件源清单。

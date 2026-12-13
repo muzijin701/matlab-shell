@@ -1,5 +1,6 @@
 ---
-status: accepted
+status: superseded
+superseded_by: 0009-single-user-data-dir-and-config-v2.en.md
 ---
 
 # Lock Portable Data Resolution and Guard Releases

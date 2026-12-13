@@ -21,7 +21,13 @@ from matlab_shell.logs import (
     configure_logging,
     resolve_log_level,
 )
-from matlab_shell.paths import DataLocation, resolve_data_dir
+from matlab_shell.paths import (
+    DataLocation,
+    resolve_data_dir,
+    resolve_program_dir,
+    tighten_data_dir_permissions,
+    windows_data_dir_warning,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -58,6 +64,19 @@ def build_parser() -> argparse.ArgumentParser:
         help="Enable (--figure) or disable (--no-figure) native MATLAB Figure windows",
     )
     parser.add_argument(
+        "--data-dir",
+        dest="data_dir",
+        metavar="PATH",
+        default=None,
+        help="Override the Data Directory for this run (default: ~/.matlab-shell)",
+    )
+    parser.add_argument(
+        "--paths",
+        action="store_true",
+        help="Show Program Directory, Data Directory, config, and log paths and exit",
+    )
+    parser.add_argument(
+        "-v",
         "--version",
         action="version",
         version=f"%(prog)s {__version__}",
@@ -76,6 +95,7 @@ def _default_run_tui(
     no_figure: bool,
     attach_name: str | None,
     sync_cwd_on_attach: bool,
+    startup_warnings: Sequence[str] = (),
 ) -> int:
     from matlab_shell.tui import run_tui
 
@@ -89,6 +109,7 @@ def _default_run_tui(
         no_figure=no_figure,
         attach_name=attach_name,
         sync_cwd_on_attach=sync_cwd_on_attach,
+        startup_warnings=startup_warnings,
     )
 
 
@@ -98,6 +119,8 @@ def run_cli(
     backend: SessionBackend | None = None,
     env: Mapping[str, str] | None = None,
     cwd: Path | None = None,
+    home: Path | None = None,
+    program_dir: Path | None = None,
     stdout: TextIO | None = None,
     stderr: TextIO | None = None,
     which: Callable[[str], str | None] | None = None,
@@ -107,7 +130,7 @@ def run_cli(
     is_tty: Callable[[], bool] | None = None,
     tui_runner: Callable[..., int] | None = None,
 ) -> int:
-    """Parse launch options, initialize Data Directory/config/logging, and start the TUI."""
+    """Parse launch options, handle read-only queries, or initialize Data Directory and start the TUI."""
     out = sys.stdout if stdout is None else stdout
     err = sys.stderr if stderr is None else stderr
     working_dir = Path.cwd() if cwd is None else cwd
@@ -115,6 +138,39 @@ def run_cli(
 
     parser = build_parser()
     args = parser.parse_args(list(argv) if argv is not None else None)
+
+    if args.paths:
+        try:
+            resolved_program_dir = (
+                resolve_program_dir() if program_dir is None else program_dir
+            )
+            if args.data_dir is not None:
+                location = resolve_data_dir(
+                    data_dir=args.data_dir,
+                    cwd=working_dir,
+                    home=home,
+                    check_writable=False,
+                )
+            elif data_location is not None:
+                location = data_location
+            else:
+                location = resolve_data_dir(
+                    cwd=working_dir,
+                    home=home,
+                    check_writable=False,
+                )
+        except MatlabShellError as exc:
+            err.write(f"Error: {exc}\n")
+            err.flush()
+            return 1
+        out.write(
+            f"Program Directory: {resolved_program_dir}\n"
+            f"Data Directory:    {location.root}\n"
+            f"Config:            {location.config_path}\n"
+            f"Log:               {location.app_log_path}\n"
+        )
+        out.flush()
+        return 0
 
     tty_check = (lambda: sys.stdin.isatty() and out.isatty()) if is_tty is None else is_tty
     if not tty_check():
@@ -128,19 +184,45 @@ def run_cli(
     log_handler: SafeRotatingFileHandler | None = None
     location: DataLocation | None = None
     try:
-        location = resolve_data_dir() if data_location is None else data_location
+        if args.data_dir is not None:
+            location = resolve_data_dir(
+                data_dir=args.data_dir,
+                cwd=working_dir,
+                home=home,
+                check_writable=True,
+            )
+        elif data_location is not None:
+            location = data_location
+        else:
+            location = resolve_data_dir(
+                cwd=working_dir,
+                home=home,
+                check_writable=True,
+            )
+
+        perm_warnings = tighten_data_dir_permissions(location)
+        win_warning = windows_data_dir_warning(location, home=home)
+        startup_warnings: list[str] = []
+        if win_warning is not None:
+            startup_warnings.append(win_warning)
+            err.write(f"{win_warning}\n")
+            err.flush()
+
         config_store = ConfigStore(location)
         config = config_store.load_or_create()
 
         log_level, level_warning = resolve_log_level(config.logging.level, env=env_map)
         log_handler = configure_logging(location.app_log_path, level=log_level)
         logger.info(
-            "Starting matlab-shell %s (data_dir=%s, source=%s, level=%s)",
+            "Starting matlab-shell %s (data_dir=%s, level=%s)",
             __version__,
             location.root,
-            location.source,
             logging.getLevelName(log_level).lower(),
         )
+        for warning in perm_warnings:
+            logger.warning("%s", warning)
+        if win_warning is not None:
+            logger.warning("%s", win_warning)
         if level_warning is not None:
             logger.warning("%s", level_warning)
 
@@ -152,7 +234,9 @@ def run_cli(
             default_candidates=default_candidates,
             registry_candidates=registry_candidates,
         )
-        effective_no_figure = config.matlab.no_figure if args.figure is None else (not args.figure)
+        effective_no_figure = (
+            config.matlab.no_figure if args.figure is None else (not args.figure)
+        )
         active_backend = RealSessionBackend() if backend is None else backend
         runner = _default_run_tui if tui_runner is None else tui_runner
 
@@ -166,6 +250,7 @@ def run_cli(
             no_figure=effective_no_figure,
             attach_name=args.attach,
             sync_cwd_on_attach=args.sync_cd,
+            startup_warnings=tuple(startup_warnings),
         )
         logger.info("matlab-shell exiting with code %d", exit_code)
         return exit_code
@@ -178,7 +263,9 @@ def run_cli(
     except Exception as exc:
         if log_handler is not None:
             logger.exception("Unhandled error in matlab-shell")
-            err.write(f"Error: {exc} (see log: {location.app_log_path if location else 'logs/app.log'})\n")
+            err.write(
+                f"Error: {exc} (see log: {location.app_log_path if location else 'logs/app.log'})\n"
+            )
         else:
             err.write(f"Error: {exc}\n")
         err.flush()

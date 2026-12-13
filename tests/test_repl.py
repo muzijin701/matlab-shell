@@ -224,7 +224,7 @@ def test_clc_intercept_cd_sync_and_ctrl_c_before_handle(tmp_path: Path) -> None:
 
     backend = FakeSessionBackend(default_handler=handler)
     cleared: list[bool] = []
-    loc = DataLocation(root=tmp_path / "data", source="portable")
+    loc = DataLocation(root=tmp_path / "data")
     panels = FakePanels(
         ["clc", "clc;", "cd sub_pkg", ".info", ".exit"],
         clear_screen=lambda: cleared.append(True),
@@ -243,7 +243,7 @@ def test_clc_intercept_cd_sync_and_ctrl_c_before_handle(tmp_path: Path) -> None:
     assert "clc;" not in backend.sessions[0].eval_history
     out_text = panels.output_stream.getvalue()
     assert f"Session CWD:   {subdir}" in out_text
-    assert f"Data Dir:      {loc.root} (portable)" in out_text
+    assert f"Data Dir:      {loc.root}\n" in out_text
     assert f"Config:        {loc.config_path}" in out_text
     assert f"Log:           {loc.app_log_path}" in out_text
 

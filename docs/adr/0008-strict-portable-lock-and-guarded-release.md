@@ -1,5 +1,6 @@
 ---
-status: accepted
+status: superseded
+superseded_by: 0009-single-user-data-dir-and-config-v2.md
 ---
 
 # 严格锁定便携数据解析并护航发布流水线

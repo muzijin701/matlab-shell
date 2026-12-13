@@ -28,9 +28,9 @@ brew tap muzijin701/tap
 brew install matlab-shell
 ```
 
-### Manual download
+### Manual download (No-Install Version)
 
-Download your platform's archive from [GitHub Releases](https://github.com/muzijin701/matlab-shell/releases/latest), extract it completely into a dedicated folder, and run the program from there:
+Download your platform's release package from [GitHub Releases](https://github.com/muzijin701/matlab-shell/releases/latest), extract it completely into a dedicated folder, and run the program from there:
 
 | Platform | Filename ending | Run after extraction |
 | --- | --- | --- |
@@ -40,7 +40,7 @@ Download your platform's archive from [GitHub Releases](https://github.com/muzij
 
 ### One-line scripts (if you don't use a package manager)
 
-These download the same release archive and verify its SHA-256 checksum.
+These download the same release package and verify its SHA-256 checksum. On Windows ARM64, when no native package is published and the OS supports x64 emulation, `install.ps1` prints a notice and falls back to `windows-x86_64.zip`.
 
 ```powershell
 irm https://raw.githubusercontent.com/muzijin701/matlab-shell/main/install.ps1 | iex
@@ -58,10 +58,10 @@ curl -fsSL https://raw.githubusercontent.com/muzijin701/matlab-shell/main/instal
 
 ## Data and upgrades
 
-- Package-manager and script installs use `~/.matlab-shell`. Portable archives use the `data/` folder beside the program.
-- Upgrade through the same channel you installed from. For a portable copy, extract the new version into a new folder, copy your old `data/`, and keep the old folder until you've verified the new copy. Data from `0.2.1` and earlier is not moved automatically. See [upgrading older versions](docs/user-guide.en.md#upgrading-older-versions).
-- Enter `.info` at the `>>` prompt to find your active data, configuration, and log paths.
-- **Uninstall.** For package-manager installs, run `scoop uninstall muzijin701/matlab-shell` or `brew uninstall matlab-shell`. For one-line script installs, remove `%LOCALAPPDATA%\Programs\matlab-shell` on Windows. On macOS and Linux, remove `~/.local/share/matlab-shell`, `~/.local/bin/msh`, and `~/.local/bin/matlab-shell`. Delete `~/.matlab-shell` as well if you want to remove settings and history. For portable copies, delete the extracted folder.
+- **Single Data Directory**: No-Install copies, one-line scripts, package managers, and source runs all share `~/.matlab-shell` (`%USERPROFILE%\.matlab-shell` on Windows) by default. Pass `--data-dir <path>` to override it for a single run.
+- **Inspect paths and version**: Run `msh --paths` or `msh -v` from any shell (no interactive TTY required; creates and modifies nothing), or enter `.info` at the `>>` prompt.
+- **Upgrades**: Upgrade through your usual channel. Existing `config.json` (`version: 1`) files in `~/.matlab-shell` upgrade automatically in place to `version: 2` on first normal launch. If you previously stored data in a legacy `data/` folder beside the program (`0.3.0`–`0.3.1`) or an earlier release, see [upgrading and migrating older data](docs/user-guide.en.md#upgrading-and-migrating-older-data).
+- **Uninstall and data cleanup**: Uninstalling preserves your personal data by default. For package-manager installs, run `scoop uninstall muzijin701/matlab-shell` or `brew uninstall matlab-shell`. For one-line script installs, remove `%LOCALAPPDATA%\Programs\matlab-shell` on Windows, or `~/.local/share/matlab-shell`, `~/.local/bin/msh`, and `~/.local/bin/matlab-shell` on macOS and Linux. For a No-Install copy, delete the extracted folder. To remove personal settings, history, and logs as well, manually delete `~/.matlab-shell`.
 
 ## FAQ
 

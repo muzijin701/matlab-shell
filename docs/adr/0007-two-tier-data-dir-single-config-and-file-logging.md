@@ -1,5 +1,6 @@
 ---
-status: accepted
+status: superseded
+superseded_by: 0009-single-user-data-dir-and-config-v2.md
 ---
 
 # 采用两级数据目录、单一 `config.json` 与纯文件轮转日志

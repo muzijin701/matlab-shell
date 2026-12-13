@@ -5,12 +5,19 @@ from __future__ import annotations
 import logging
 import os
 import stat
+import time
 from collections.abc import Mapping
 from pathlib import Path
-from typing import TextIO
 
 from matlab_shell.config import LOG_LEVELS, LogLevel
-from matlab_shell.paths import is_unsafe_link, open_nofollow, replace_with_retry
+from matlab_shell.paths import (
+    REPLACE_ATTEMPTS,
+    REPLACE_RETRY_SECONDS,
+    ensure_private_dir,
+    is_unsafe_link,
+    open_nofollow,
+    replace_with_retry,
+)
 
 APP_LOG_LIMIT = 1 << 20  # 1 MiB
 LOG_LEVEL_ENV_VAR = "MATLAB_SHELL_LOG_LEVEL"
@@ -44,28 +51,17 @@ def resolve_log_level(
 
 
 class SafeRotatingFileHandler(logging.Handler):
-    """Lazy, symlink-safe append-only file handler rotating at `max_bytes` to `.prev`."""
+    """Lazy, symlink-safe, multi-process-tolerant rotating file handler (1 MiB -> `.prev`)."""
 
     def __init__(self, path: Path, *, max_bytes: int = APP_LOG_LIMIT) -> None:
         super().__init__()
         self.path = path
         self.max_bytes = max_bytes
-        self._stream: TextIO | None = None
-        self._size = 0
         self._closed = False
 
     def handleError(self, record: logging.LogRecord) -> None:  # noqa: N802
         """Suppress logging I/O tracebacks so stderr never corrupts the TUI."""
         del record
-
-    def _close_stream(self) -> None:
-        if self._stream is not None:
-            try:
-                self._stream.close()
-            except OSError:
-                pass
-            self._stream = None
-        self._size = 0
 
     def _rotate_locked(self) -> None:
         if is_unsafe_link(self.path):
@@ -73,7 +69,6 @@ class SafeRotatingFileHandler(logging.Handler):
         try:
             info = self.path.lstat()
         except FileNotFoundError:
-            self._size = 0
             return
         if not stat.S_ISREG(info.st_mode):
             raise OSError(f"Refusing non-regular log file: {self.path}")
@@ -88,32 +83,26 @@ class SafeRotatingFileHandler(logging.Handler):
         if prev_info is not None and not stat.S_ISREG(prev_info.st_mode):
             raise OSError(f"Refusing non-regular log backup: {prev}")
 
-        replace_with_retry(self.path, prev)
-        self._size = 0
-
-    def _open_locked(self) -> None:
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        if is_unsafe_link(self.path):
-            raise OSError(f"Refusing symlink or junction log file: {self.path}")
         try:
-            info = self.path.lstat()
+            replace_with_retry(self.path, prev)
         except FileNotFoundError:
-            info = None
-        if info is not None:
-            if not stat.S_ISREG(info.st_mode):
-                raise OSError(f"Refusing non-regular log file: {self.path}")
-            if self.max_bytes > 0 and info.st_size > self.max_bytes:
-                self._rotate_locked()
+            # Another concurrent instance already rotated the file.
+            return
+        except PermissionError:
+            # Another concurrent instance momentarily holds the log on Windows;
+            # keep appending instead of dropping the record or crashing.
+            return
 
-        fd = open_nofollow(self.path, os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o600)
-        try:
-            stat_after = os.fstat(fd)
-            stream = os.fdopen(fd, "a", encoding="utf-8")
-        except BaseException:
-            os.close(fd)
-            raise
-        self._stream = stream
-        self._size = stat_after.st_size
+    def _open_append_fd(self) -> int:
+        flags = os.O_WRONLY | os.O_CREAT | os.O_APPEND
+        for attempt in range(REPLACE_ATTEMPTS):
+            try:
+                return open_nofollow(self.path, flags, 0o600)
+            except PermissionError:
+                if attempt + 1 == REPLACE_ATTEMPTS:
+                    raise
+                time.sleep(REPLACE_RETRY_SECONDS * (attempt + 1))
+        raise PermissionError(f"Could not open log file: {self.path}")
 
     def emit(self, record: logging.LogRecord) -> None:
         with self.lock:
@@ -121,29 +110,35 @@ class SafeRotatingFileHandler(logging.Handler):
                 return
             try:
                 line = self.format(record) + "\n"
-                encoded_len = len(line.encode("utf-8"))
-                if self._stream is None:
-                    self._open_locked()
-                if (
-                    self.max_bytes > 0
-                    and self._size > 0
-                    and self._size + encoded_len > self.max_bytes
-                ):
-                    self._close_stream()
-                    self._rotate_locked()
-                    self._open_locked()
-                assert self._stream is not None
-                self._stream.write(line)
-                self._stream.flush()
-                self._size += encoded_len
+                payload = line.encode("utf-8")
+
+                ensure_private_dir(self.path.parent)
+                if is_unsafe_link(self.path):
+                    raise OSError(f"Refusing symlink or junction log file: {self.path}")
+                try:
+                    info = self.path.lstat()
+                except FileNotFoundError:
+                    info = None
+                if info is not None:
+                    if not stat.S_ISREG(info.st_mode):
+                        raise OSError(f"Refusing non-regular log file: {self.path}")
+                    if (
+                        self.max_bytes > 0
+                        and info.st_size > 0
+                        and info.st_size + len(payload) > self.max_bytes
+                    ):
+                        self._rotate_locked()
+
+                fd = self._open_append_fd()
+                with os.fdopen(fd, "ab") as stream:
+                    stream.write(payload)
+                    stream.flush()
             except Exception:
-                self._close_stream()
                 self.handleError(record)
 
     def close(self) -> None:
         with self.lock:
             self._closed = True
-            self._close_stream()
         super().close()
 
 

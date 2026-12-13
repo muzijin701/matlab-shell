@@ -15,8 +15,8 @@ from prompt_toolkit.styles import Style
 
 logger = logging.getLogger(__name__)
 
-ThemeMode = Literal["system", "light", "dark"]
-THEME_MODES: tuple[ThemeMode, ...] = ("system", "light", "dark")
+AppearanceMode = Literal["system", "light", "dark"]
+APPEARANCE_MODES: tuple[AppearanceMode, ...] = ("system", "light", "dark")
 
 
 @dataclass(frozen=True)
@@ -105,7 +105,7 @@ def system_dark() -> bool:
         return sys.platform == "win32"
 
 
-def next_theme_mode(mode: ThemeMode) -> ThemeMode:
+def next_appearance_mode(mode: AppearanceMode) -> AppearanceMode:
     """Cycle appearance mode: system -> light -> dark -> system."""
     if mode == "system":
         return "light"
@@ -114,13 +114,13 @@ def next_theme_mode(mode: ThemeMode) -> ThemeMode:
     return "system"
 
 
-def theme_mode_label(mode: ThemeMode) -> str:
+def appearance_mode_label(mode: AppearanceMode) -> str:
     """Return the compact user-facing label for the status bar toggle."""
     return {"system": "Auto", "light": "Light", "dark": "Dark"}[mode]
 
 
 def resolve_is_dark(
-    mode: ThemeMode,
+    mode: AppearanceMode,
     *,
     detect_dark: Callable[[], bool] = system_dark,
 ) -> bool:

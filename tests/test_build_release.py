@@ -20,8 +20,14 @@ def workspace(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> tuple[Path, Pa
     return tmp_path, old
 
 
-def test_build_replaces_stale_outputs(workspace, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_build_replaces_stale_outputs_including_legacy_data_subdir(
+    workspace: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     root, dist = workspace
+    legacy_data = dist / "matlab-shell-old" / "data"
+    legacy_data.mkdir(parents=True)
+    (legacy_data / "history.txt").write_bytes(b"old data")
 
     def staged(version: str, tag: str, stage: Path, pending: Path) -> Path:
         assert stage.parent == dist.parent
@@ -37,10 +43,14 @@ def test_build_replaces_stale_outputs(workspace, monkeypatch: pytest.MonkeyPatch
     assert archive.read_bytes() == b"new archive"
     assert "old.zip" not in (dist / "SHA256SUMS.txt").read_text(encoding="utf-8")
     assert not (dist / "old.zip").exists()
+    assert not legacy_data.exists()
     assert not list(root.glob(".dist-*"))
 
 
-def test_build_failure_preserves_prior_output(workspace, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_build_failure_preserves_prior_output(
+    workspace: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     root, dist = workspace
 
     def broken(_version: str, _tag: str, _stage: Path, pending: Path) -> Path:
@@ -55,7 +65,10 @@ def test_build_failure_preserves_prior_output(workspace, monkeypatch: pytest.Mon
     assert not list(root.glob(".dist-*"))
 
 
-def test_replace_error_restores_prior_output(workspace, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_replace_error_restores_prior_output(
+    workspace: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     root, dist = workspace
     staged = root / "staged"
     staged.mkdir()
@@ -73,7 +86,10 @@ def test_replace_error_restores_prior_output(workspace, monkeypatch: pytest.Monk
     assert not list(root.glob(".dist-backup-*"))
 
 
-def test_rollback_error_reports_and_keeps_backup(workspace, monkeypatch) -> None:
+def test_rollback_error_reports_and_keeps_backup(
+    workspace: tuple[Path, Path],
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
     root, dist = workspace
     staged = root / "staged"
     staged.mkdir()
@@ -92,33 +108,10 @@ def test_rollback_error_reports_and_keeps_backup(workspace, monkeypatch) -> None
     assert (backup / "old.zip").read_bytes() == b"previous archive"
 
 
-@pytest.mark.parametrize("nested", [False, True])
-def test_existing_portable_data_blocks_build(workspace, nested: bool) -> None:
-    root, dist = workspace
-    data = (dist / "matlab-shell-previous" if nested else dist) / "data"
-    data.mkdir(parents=True)
-    history = data / "history.txt"
-    history.write_bytes(b"portable history")
-    with pytest.raises(ValueError, match="Preserving portable data"):
-        build_release.build()
-    assert history.read_bytes() == b"portable history"
-    assert (dist / "old.zip").read_bytes() == b"previous archive"
-    assert not list(root.glob(".dist-*"))
-
-
-def test_linked_portable_data_blocks_replace(workspace) -> None:
-    root, dist = workspace
-    staged = root / "staged"
+def test_non_directory_dist_blocks_replace(tmp_path: Path) -> None:
+    dist_file = tmp_path / "dist"
+    dist_file.write_text("not a dir", encoding="utf-8")
+    staged = tmp_path / "staged"
     staged.mkdir()
-    external = root / "other"
-    external.mkdir()
-    data = dist / "data"
-    try:
-        data.symlink_to(external, target_is_directory=True)
-    except OSError:
-        pytest.skip("directory symlinks unavailable")
-    with pytest.raises(ValueError, match="Preserving portable data"):
-        build_release._publish_dist(staged, dist)
-    assert data.is_symlink()
-    assert (dist / "old.zip").read_bytes() == b"previous archive"
-    assert external.is_dir()
+    with pytest.raises(ValueError, match="real directory"):
+        build_release._publish_dist(staged, dist_file)
